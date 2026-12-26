@@ -74,7 +74,7 @@ console.log('01-home done');
 
 async function goNav(label) {
   await page.evaluate((label) => {
-    const btn = [...document.querySelectorAll('.nav-item')].find(b => b.textContent.includes(label));
+    const btn = [...document.querySelectorAll('.topnav-item, .nav-item')].find(b => b.textContent.includes(label));
     btn?.click();
   }, label);
   await sleep(1100);

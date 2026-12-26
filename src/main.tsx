@@ -2,6 +2,11 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import 'material-symbols/index.css';
+import '@fontsource/unbounded/600.css';
+import '@fontsource/unbounded/800.css';
+import '@fontsource/manrope/400.css';
+import '@fontsource/manrope/600.css';
+import '@fontsource/manrope/800.css';
 import './styles.css';
 
 createRoot(document.getElementById('root')!).render(

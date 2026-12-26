@@ -2,10 +2,11 @@
 
 Настольный музыкальный плеер в стиле **Material 3 (Material You)** на **Tauri 2 + Electron-костыле + React + TypeScript**: очередь, история, умные рекомендации, локальные профили, теги и достижения, донаты через Donatty и **Dynamic Island** поверх экрана.
 
-Итоговая сборка для Windows — **`Hopify.exe`**. Есть две версии:
+Итоговая сборка для Windows — **`Hopify.exe`**. Версии:
 
-1. **Костыльная, одним файлом (уже собрана):** `dist-exe/Hopify.exe` (+ `Hopify-portable.zip`). Внутри — Bun-сервер, который раздаёт интерфейс и открывает браузер. Запустил — слушаешь. Не в git из-за размера (~175 МБ), пересобирается одной командой `bash scripts/build-exe.sh`.
-2. **Настоящая десктопная (Tauri):** на Windows `npm install && npm run tauri build` → установщик NSIS/MSI с нативным окном, треем и always-on-top островом.
+1. **🖥 Десктопная, одним файлом (уже собрана):** `releases/Hopify-Desktop.zip` → `Hopify.exe` (13 МБ). Настоящее безрамочное окно приложения на WebView2 (zig cc + webview.h), интерфейс и WebView2Loader зашиты в exe. Пересборка: `bash scripts/build-desktop.sh`.
+2. **Браузерная портативная:** `releases/Hopify-portable.zip` — Bun-сервер открывает плеер в браузере (`bash scripts/build-exe.sh`).
+3. **Нативная Tauri:** на Windows `npm install && npm run tauri build` → установщик NSIS/MSI с треем и always-on-top островом поверх экрана.
 
 ![Иконка Hopify](public/icons/hopify.svg)
 
@@ -52,7 +53,8 @@ npm run dev              # http://localhost:5173
 | Донаты | вкладка «Донат» | Ссылка `https://donatty.com/hopify`, форма проверки → заявка владельцу → автоначисление тегов по сумме. |
 | Dynamic Island | `island.html`, `src/island.tsx`, `src/lib/islandBus.ts`, `src-tauri/src/main.rs` | Прозрачное окно по центру верхнего края монитора (с учётом DPI): компактное состояние → по ховеру артист, тайминг, seek, Prev/Play/Next/Repeat и возврат в Hopify. |
 | Трей | `src-tauri/src/main.rs` | Иконка в трее, меню, закрытие окна сворачивает в трей. |
-| Костыльный .exe | `scripts/exe/server.ts`, `scripts/make-single.mjs`, `scripts/build-exe.sh` | Однофайловая сборка интерфейса (JS/CSS/шрифт инлайн) + Bun compile в Windows PE. |
+| Десктопный .exe | `native/main.cc`, `scripts/native/build-native.py`, `scripts/build-desktop.sh` | Zig cc + webview.h (WebView2): безрамочное окно, бридж `desktop_cmd` (minimize/maximize/close/drag), `check_war_thunder`, ассеты распакуются при старте. |
+| Браузерный .exe | `scripts/exe/server.ts`, `scripts/make-single.mjs`, `scripts/build-exe.sh` | Однофайловая сборка интерфейса + Bun compile; открывает браузер. |
 
 ### Материал 3: что сверял по документации
 Почитал [m3.material.io](https://m3.material.io/styles/color/system/overview): в теме используются роли цвета **primary / on-primary / primary-container**, surface-тональные поверхности, скругления вплоть до extra-large (28px), иконки Material Symbols, emphasized easing `cubic-bezier(0.2, 0, 0, 1)` для переходов острова и экранов. Динамическая тема в духе M3 dynamic color: один seed-цвет пересобирает акцентную схему (в настоящей Tauri-сборке seed можно брать из обложки текущего трека — content-based dynamic color).
@@ -88,7 +90,9 @@ src/  (App, player/, components/, lib/)
 src-tauri/                      — нативная сборка: окна, остров, трей
 scripts/exe/server.ts           — сервер для костыльного Hopify.exe
 scripts/make-single.mjs         — однофайловая сборка для .exe
-scripts/build-exe.sh            — пересборка Hopify.exe одной командой
+scripts/build-exe.sh            — браузерный Hopify.exe (Bun)
+scripts/build-desktop.sh        — десктопный Hopify.exe (zig + WebView2)
+native/                         — C++ хост окна: main.cc, vendor/webview.h, WebView2 SDK headers
 scripts/screenshot.mjs          — скриншоты выше
 screenshots/                    — картинки из этого README
 ```

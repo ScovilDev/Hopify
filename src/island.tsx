@@ -3,6 +3,11 @@ import { createRoot } from 'react-dom/client';
 import IslandView from './components/IslandView';
 import { onIslandState, readIslandState, type IslandState } from './lib/islandBus';
 import 'material-symbols/index.css';
+import '@fontsource/unbounded/600.css';
+import '@fontsource/unbounded/800.css';
+import '@fontsource/manrope/400.css';
+import '@fontsource/manrope/600.css';
+import '@fontsource/manrope/800.css';
 import './styles.css';
 
 /**

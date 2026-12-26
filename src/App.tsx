@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PlayerProvider, usePlayer } from './player/PlayerContext';
 import PlayerBar from './components/PlayerBar';
 import IslandView from './components/IslandView';
-import { Avatar, Equalizer, Icon, TagBadge, TrackCover, fmtDurationLabel } from './components/ui';
+import { Avatar, Equalizer, Icon, TagBadge, TrackCover, fmtDurationLabel, fmtTime } from './components/ui';
 import type { Account, DonationRequest, PlayRecord, Stats, TagId, Track } from './lib/types';
 import { emptyStats } from './lib/types';
 import {
@@ -121,8 +121,13 @@ function Shell(props: ShellProps) {
     const id = setInterval(async () => {
       let running = false;
       try {
+        const bridge = (window as any).hopifyDesktop;
+        if (bridge?.checkWarThunder) running = await bridge.checkWarThunder();
+        if (typeof (window as any).check_war_thunder === 'function') {
+          try { running = await (window as any).check_war_thunder(); } catch { /* noop */ }
+        }
         const tauri = (window as any).__TAURI_INTERNALS__;
-        if (tauri) {
+        if (tauri && !running) {
           const { invoke } = await import('@tauri-apps/api/core');
           running = await invoke<boolean>('check_war_thunder');
         }
@@ -162,6 +167,19 @@ function Shell(props: ShellProps) {
     { id: 'settings', label: 'Настройки', icon: 'settings' },
   ];
 
+  // Десктопный мост: WebView2-хост (bind desktop_cmd) или Electron (preload hopifyDesktop)
+  const desktopCmd = (c: string) => {
+    const w = window as any;
+    if (typeof w.desktop_cmd === 'function') { w.desktop_cmd(c); return; }
+    w.hopifyDesktop?.cmd?.(c);
+  };
+  const isDesktopApp = typeof (window as any).desktop_cmd === 'function' || !!(window as any).hopifyDesktop;
+  const onTitlebarMouseDown = (e: React.MouseEvent) => {
+    if (!isDesktopApp) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    if (e.detail === 2) desktopCmd('maximize'); else desktopCmd('drag');
+  };
+
   const islandCommand = (c: IslandCommand) => {
     switch (c.type) {
       case 'toggle': player.toggle(); break;
@@ -175,45 +193,42 @@ function Shell(props: ShellProps) {
 
   return (
     <div className="app">
-      <aside className="sidebar">
-        <div className="logo">
-          <img src="/icons/icon.png" width="42" height="42" alt="Hopify" />
-          <div><div className="logo-name">Hopify</div><div className="logo-sub">Material You плеер</div></div>
+      <header className="topnav" onMouseDown={onTitlebarMouseDown}>
+        <div className="logo" onClick={() => setView('home')}>
+          <img src="/icons/icon.png" width="38" height="38" alt="Hopify" />
+          <div className="logo-name">Hopify</div>
         </div>
-        <nav>
+        <nav className="topnav-tabs">
           {nav.map(n => (
-            <button key={n.id} className={`nav-item ${view === n.id ? 'active' : ''}`} onClick={() => setView(n.id)}>
-              <Icon name={n.icon} filled={view === n.id} />{n.label}
+            <button key={n.id} className={`topnav-item ${view === n.id ? 'active' : ''}`} onClick={() => setView(n.id)}>
+              {n.label}
             </button>
           ))}
         </nav>
-        <div className="side-card">
-          <Icon name="volunteer_activism" />
-          <div>Поддержи Hopify<small>donatty.com/hopify</small></div>
-          <button className="chip" onClick={() => setView('donate')}>Открыть</button>
+        <div className="topnav-actions">
+          {usingMock && <span className="mock-badge" data-tip="API недоступен — включён мок-режим с демо-треками. Лечится в Настройках или переменной VITE_MUSIC_API_BASE."><Icon name="science" size={16} /> мок-API</span>}
+          <button className="icon-btn" title="Dynamic Island" onClick={() => props.setIslandOn(!props.islandOn)}>
+            <Icon name="picture_in_picture_alt" filled={props.islandOn} />
+          </button>
+          <button className="profile-chip" onClick={() => setView('profile')}>
+            <Avatar seed={props.account.avatarSeed} nick={props.account.nick} size={32} />
+            <span className="pc-meta"><b>{props.account.nick}</b><small>{props.account.role === 'owner' ? 'Владелец' : props.account.provider === 'guest' ? 'гость' : 'локальный профиль'}</small></span>
+          </button>
+          <button className="tonal-btn" onClick={() => setAuthOpen(true)}>
+            <Icon name={props.account.provider === 'guest' ? 'login' : 'manage_accounts'} size={19} />
+            {props.account.provider === 'guest' ? 'Профили' : 'Сменить'}
+          </button>
+          {isDesktopApp && (
+            <div className="window-controls">
+              <button title="Свернуть" onClick={() => desktopCmd('minimize')}><Icon name="remove" size={18} /></button>
+              <button title="Развернуть" onClick={() => desktopCmd('maximize')}><Icon name="crop_square" size={16} /></button>
+              <button className="win-close" title="Закрыть" onClick={() => desktopCmd('close')}><Icon name="close" size={19} /></button>
+            </div>
+          )}
         </div>
-        <button className="profile-chip" onClick={() => setView('profile')}>
-          <Avatar seed={props.account.avatarSeed} nick={props.account.nick} size={36} />
-          <span className="pc-meta"><b>{props.account.nick}</b><small>{props.account.role === 'owner' ? 'Владелец' : props.account.provider === 'guest' ? 'гость' : 'локальный профиль'}</small></span>
-          <Icon name="keyboard_arrow_right" />
-        </button>
-      </aside>
+      </header>
 
       <main className="main">
-        <header className="topbar">
-          <div className="topbar-title">{nav.find(n => n.id === view)?.label}</div>
-          <div className="topbar-actions">
-            {usingMock && <span className="mock-badge" data-tip="API недоступен — включён мок-режим с демо-треками. Лечится в Настройках или переменной VITE_MUSIC_API_BASE."><Icon name="science" size={16} /> мок-API</span>}
-            <button className="icon-btn" title="Dynamic Island" onClick={() => props.setIslandOn(!props.islandOn)}>
-              <Icon name="picture_in_picture_alt" filled={props.islandOn} />
-            </button>
-            <button className="tonal-btn" onClick={() => setAuthOpen(true)}>
-              <Icon name={props.account.provider === 'guest' ? 'login' : 'manage_accounts'} size={19} />
-              {props.account.provider === 'guest' ? 'Профили' : props.account.nick}
-            </button>
-          </div>
-        </header>
-
         {view === 'home' && <HomeView goSearch={() => setView('search')} history={props.history} />}
         {view === 'search' && <SearchView db={props.db} refresh={props.refresh} />}
         {view === 'queue' && <QueueView />}
@@ -278,13 +293,43 @@ function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRe
 
   return (
     <div className="view fade">
-      <section className="hero">
-        <img src="/icons/icon.png" alt="" />
-        <div>
-          <h1>С возвращением в Hopify</h1>
-          <p>Рекомендации строятся из твоей истории: артисты, язык, вайб и дослушивание. Скипнутые в первые секунды треки теряют вес.</p>
-          <button className="filled-btn" onClick={goSearch}><Icon name="search" size={19} />Найти музыку</button>
-        </div>
+      <section className="hero hero-big">
+        {player.current ? (
+          <>
+            <div className="hero-eyebrow"><Icon name="graphic_eq" size={18} /> сейчас играет</div>
+            <h1 className="hero-title">{player.current.title}</h1>
+            <div className="hero-artist">{player.current.artist}</div>
+            <div className="hero-progress-row">
+              <div className="hero-pill">
+                <span className="hero-pct">{player.duration > 0 ? Math.round((player.position / player.duration) * 100) : 0} %</span>
+                <span className="hero-seek">
+                  <input type="range" min={0} max={Math.max(1, player.duration)} step={0.1} value={player.position}
+                    onChange={e => player.seek(Number(e.target.value))}
+                    style={{ '--p': `${player.duration > 0 ? (player.position / player.duration) * 100 : 0}%` } as any} />
+                </span>
+                <span className="hero-left">−{fmtTime(Math.max(0, player.duration - player.position))}</span>
+              </div>
+              <button className="hero-toggle" onClick={player.toggle} title="Play / Pause">
+                <Icon name={player.playing ? 'pause' : 'play_arrow'} filled size={30} />
+              </button>
+              <button className="hero-toggle ghost" onClick={player.next} title="Следующий трек">
+                <Icon name="skip_next" filled size={26} />
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="hero-eyebrow"><Icon name="graphic_eq" size={18} /> музыкальный плеер · material 3</div>
+            <h1 className="hero-title">С возвращением<br />в Hopify</h1>
+            <p className="hero-sub">Рекомендации строятся из твоей истории: артисты, язык, вайб и дослушивание.</p>
+            <div className="hero-progress-row">
+              <button className="filled-btn big-link" onClick={goSearch}><Icon name="search" size={19} />Найти музыку</button>
+              {similar[0] && (
+                <button className="hero-toggle" onClick={() => playFrom(similar, similar[0])} title="Играть похожее"><Icon name="play_arrow" filled size={30} /></button>
+              )}
+            </div>
+          </>
+        )}
       </section>
 
       {loading && <div className="loading"><span className="spinner" />Собираем твою подборку…</div>}

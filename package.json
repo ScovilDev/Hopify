@@ -12,6 +12,8 @@
     "icon": "python3 scripts/make-icons.py"
   },
   "dependencies": {
+    "@fontsource/manrope": "^6.0.0",
+    "@fontsource/unbounded": "^6.0.0",
     "@tauri-apps/api": "^2.1.1",
     "material-symbols": "^0.31.0",
     "react": "^18.3.1",
