@@ -16,6 +16,8 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <shlwapi.h>
+#include <dwmapi.h>
+#include <commctrl.h>
 #include <shellapi.h>
 #include <cstdint>
 #include <cstdio>
@@ -157,6 +159,17 @@ static bool warThunderRunning() {
 static void onCheckWarThunder(const char *seq, const char *, void *arg) {
   auto *w = static_cast<webview_t>(arg);
   webview_return(w, seq, 0, warThunderRunning() ? "true" : "false");
+}
+
+// Остров: не заливаем фон белым при стирании (прозрачное окно поверх экрана)
+static LRESULT CALLBACK islandSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                           UINT_PTR, DWORD_PTR) {
+  if (msg == WM_ERASEBKGND) return TRUE;
+  return DefSubclassProc(hwnd, msg, wp, lp);
+}
+static BOOL CALLBACK enumIslandChild(HWND hwnd, LPARAM) {
+  SetWindowSubclass(hwnd, islandSubclassProc, 2, 0);
+  return TRUE;
 }
 
 static void makeFrameless(HWND hwnd) {
@@ -341,14 +354,22 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   webview_navigate(w, url.c_str());
 
   // ── Dynamic Island: отдельное прозрачное окно поверх экрана (не внутри приложения) ──
+  // Прозрачность WebView2 включается патчем в vendor/webview.h по этой переменной окружения.
+  SetEnvironmentVariableW(L"HOPIFY_ISLAND_WINDOW", L"1");
   webview_t island = webview_create(0, nullptr);
+  SetEnvironmentVariableW(L"HOPIFY_ISLAND_WINDOW", nullptr);
   if (island) {
     HWND ih = static_cast<HWND>(webview_get_window(island));
     if (ih) {
       makeFrameless(ih);
       LONG_PTR ex = GetWindowLongPtrW(ih, GWL_EXSTYLE);
-      SetWindowLongPtrW(ih, GWL_EXSTYLE, ex | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW);
-      SetLayeredWindowAttributes(ih, 0, 255, LWA_ALPHA);
+      SetWindowLongPtrW(ih, GWL_EXSTYLE, (ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW) & ~WS_EX_LAYERED);
+      // DWM-стекло на всю клиентскую область: прозрачные пиксели WebView2 показывают рабочий стол.
+      // (WS_EX_LAYERED для WebView2 не работает — окно остаётся белым прямоугольником.)
+      MARGINS margins{-1, -1, -1, -1};
+      DwmExtendFrameIntoClientArea(ih, &margins);
+      SetWindowSubclass(ih, islandSubclassProc, 1, 0);
+      EnumChildWindows(ih, enumIslandChild, 0);
       // по центру верхней части основного монитора (рабочая область, с учётом DPI — в пикселях)
       HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
       MONITORINFO mi{};

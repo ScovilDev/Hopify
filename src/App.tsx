@@ -12,6 +12,7 @@ import {
 import { allTagsOf, TAG_DEFS, tagDef } from './lib/tags';
 import { getBrowse, getTrending, isMockForced, searchTracks, setMockForced, usingMock } from './lib/musicApi';
 import { hasTaste, rankPopular, rankSimilar, recommendationQueries, isRussianTrack, isVibeTrack } from './lib/recommendations';
+import { backendEnabled, cloudSession, cloudSignIn, cloudSignOut, cloudSignUp, syncCurrentLocalProfile } from './lib/backend';
 import type { IslandCommand } from './lib/islandBus';
 
 type View = 'home' | 'search' | 'queue' | 'profile' | 'donate' | 'settings';
@@ -621,6 +622,62 @@ function DonateView(props: ShellProps & { showToast: (m: string) => void }) {
 }
 
 /* ---------------- Настройки ---------------- */
+function CloudCard() {
+  const [session, setSession] = useState(cloudSession());
+  const [email, setEmail] = useState('');
+  const [pass, setPass] = useState('');
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  if (!backendEnabled) {
+    return (
+      <p className="muted">
+        Не подключено: профили живут только на этом устройстве. Чтобы пользователи хранились на бесплатном
+        приватном сервере: создай проект на <b>supabase.com</b> (Free: 500 МБ БД, 50 000 пользователей/мес,
+        таблица защищена RLS — каждый видит только себя), выполни SQL из <code>supabase/schema.sql</code>,
+        впиши в <code>.env</code> <code>VITE_SUPABASE_URL</code> и <code>VITE_SUPABASE_ANON_KEY</code> и пересобери.
+        Нюанс бесплатного тарифа: проект засыпает после недели без активности — будится одним кликом в панели.
+      </p>
+    );
+  }
+
+  const act = async (fn: () => Promise<unknown>, okMsg: string) => {
+    setBusy(true); setStatus('');
+    try { await fn(); setSession(cloudSession()); setStatus(okMsg); }
+    catch (e: any) { setStatus(`Ошибка: ${e?.message || e}`); }
+    finally { setBusy(false); }
+  };
+  const doSync = () => act(async () => {
+    const ok = await syncCurrentLocalProfile();
+    if (!ok) throw new Error('нечего синхронизировать (нет активного профиля)');
+  }, 'Профиль синхронизирован с облаком ✅');
+
+  if (session) {
+    return (
+      <>
+        <p className="muted">Облачный вход: <b>{session.email}</b>. Текущий профиль заливается в облако при создании/смене локального профиля и по кнопке:</p>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button className="tonal-btn" onClick={doSync} disabled={busy}><Icon name="cloud_sync" size={18} />Синхронизировать профиль</button>
+          <button className="text-btn" onClick={() => act(async () => cloudSignOut(), 'Вы вышли из облачного аккаунта')} disabled={busy}>Выйти из облака</button>
+        </div>
+        {status && <p className="muted">{status}</p>}
+      </>
+    );
+  }
+  return (
+    <>
+      <label className="field">Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="username" /></label>
+      <label className="field">Пароль<input type="password" value={pass} onChange={e => setPass(e.target.value)} placeholder="••••••••" autoComplete="current-password" onKeyDown={e => e.key === 'Enter' && void act(() => cloudSignIn(email.trim(), pass), 'Вы вошли в облачный аккаунт ✅')} /></label>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <button className="filled-btn" onClick={() => void act(() => cloudSignIn(email.trim(), pass), 'Вы вошли в облачный аккаунт ✅')} disabled={busy || !email || !pass}><Icon name="login" size={18} />Войти</button>
+        <button className="tonal-btn" onClick={() => void act(() => cloudSignUp(email.trim(), pass), 'Аккаунт создан, вы вошли ✅')} disabled={busy || !email || !pass}><Icon name="person_add" size={18} />Регистрация</button>
+      </div>
+      {status && <p className="muted">{status}</p>}
+      <p className="muted">Облако нужно только для синхронизации между устройствами: локальная работа продолжается, даже если сервер недоступен.</p>
+    </>
+  );
+}
+
 function SettingsView(props: ShellProps) {
   const themes: { id: Theme; label: string; desc: string; icon: string }[] = [
     { id: 'amoled', label: 'AMOLED', desc: 'Чистый чёрный, по умолчанию', icon: 'dark_mode' },
@@ -665,6 +722,11 @@ function SettingsView(props: ShellProps) {
       </section>
 
       <section className="card">
+        <h3><Icon name="cloud" />Облачные аккаунты (Supabase)</h3>
+        <CloudCard />
+      </section>
+
+      <section className="card">
         <h3><Icon name="keyboard" />Горячие клавиши</h3>
         <ul className="keys">
           <li><kbd>Space</kbd> — play / pause</li>
@@ -696,6 +758,7 @@ function AuthModal({ close, refresh, showToast, onChosen }: { close: () => void;
     });
     if (newId) onChosen?.(newId);
     refresh(); close();
+    void syncCurrentLocalProfile().catch(() => {});
     showToast(isOwner ? 'Добро пожаловать, Владелец! 👑 Первый аккаунт получает бейдж «Владелец»' : `Профиль «${name}» создан`);
   };
 
@@ -703,6 +766,7 @@ function AuthModal({ close, refresh, showToast, onChosen }: { close: () => void;
     setDbNow((d: DB) => { d.sessionId = id; saveDB(d); return d; });
     onChosen?.(id);
     refresh(); close();
+    void syncCurrentLocalProfile().catch(() => {});
     showToast(`Активный профиль: ${name}`);
   };
 
