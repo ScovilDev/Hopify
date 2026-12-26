@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Костыльная сборка Hopify.exe (один файл, Windows x64) через Bun compile.
-# Настоящая десктопная сборка: npm run tauri build на Windows (см. README).
+# Браузерный Hopify.exe одним файлом (Bun compile): сервер + однофайловый интерфейс.
+# Важно: собираем КАЖДЫЙ вход отдельно (HOP_ENTRY), иначе vite делает shared-chunk,
+# а однофайловая сборка с import-ом чанка ломается в браузере (чёрный экран).
 set -euo pipefail
-npm install --no-save bun   # bun нужен только для сборки, в package.json не хранится
-npm run build               # vite -> dist/
-node scripts/make-single.mjs
+npm install --no-save bun
+HOP_ENTRY=main   npx vite build --outDir dist-main
+HOP_ENTRY=island npx vite build --outDir dist-island
+node scripts/make-single.mjs dist-main index.html
+node scripts/make-single.mjs dist-island island.html
 mkdir -p dist-exe
 node_modules/.bin/bun build scripts/exe/server.ts --compile \
-  --target=bun-windows-x64 --icon dist/icons/icon.ico \
-  --outfile dist-exe/Hopify.exe
-echo "Готово: dist-exe/Hopify.exe — запусти, откроется браузер с Hopify (127.0.0.1:5173)"
+  --target=bun-windows-x64 --icon dist-main/icons/icon.ico \
+  --outfile dist-exe/Hopify-Browser.exe
+echo "Готово: dist-exe/Hopify-Browser.exe (браузерная версия; десктопная — scripts/build-desktop.sh)"

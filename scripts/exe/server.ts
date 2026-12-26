@@ -2,12 +2,13 @@
 // и открывает браузер. Настоящая десктопная сборка — Tauri (npm run tauri build на Windows),
 // этот .exe нужен, чтобы приложение работало из одного файла без установки.
 //
-// Сборка:  node scripts/make-single.mjs   (нужен свежий dist/)
+// Сборка (scripts/build-exe.sh): две отдельные vite-сборки по одному входу
+// (HOP_ENTRY=main/island) -> make-single -> без shared-chunk, который ломал модули.
 //          bun build scripts/exe/server.ts --compile --target=bun-windows-x64 --outfile dist-exe/Hopify.exe
 import indexHtml from "../../dist-single/index.html" with { type: "text" };
 import islandHtml from "../../dist-single/island.html" with { type: "text" };
-import iconPngPath from "../../dist/icons/icon.png" with { type: "file" };
-import iconIcoPath from "../../dist/icons/icon.ico" with { type: "file" };
+import iconPngPath from "../../dist-main/icons/icon.png" with { type: "file" };
+import iconIcoPath from "../../dist-main/icons/icon.ico" with { type: "file" };
 import { readFileSync } from "node:fs";
 
 const iconPng = readFileSync(iconPngPath);

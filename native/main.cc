@@ -7,6 +7,8 @@
 // Ассеты интерфейса (dist/) и WebView2Loader.dll лежат в блобе, пришитом
 // к концу .exe (формат: scripts/native/build-native.py), и распаковываются
 // при старте в %LOCALAPPDATA%\Hopify\web.
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #define WEBVIEW_IMPLEMENTATION
 #define WEBVIEW_MSWEBVIEW2_EXPLICIT_LINK 1
 #include "vendor/webview.h"
@@ -21,6 +23,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include <thread>
 
 #pragma comment(lib, "shlwapi")
 #pragma comment(lib, "shell32")
@@ -52,7 +55,7 @@ static std::string dirOf(const std::string &p) {
   return pos == std::string::npos ? std::string(".") : p.substr(0, pos);
 }
 
-static bool extractAssets(const std::string &exe, std::string &outIndexHtml) {
+static bool extractAssets(const std::string &exe, std::string &outIndexHtml, std::string &outWebDir) {
   std::ifstream f(exe, std::ios::binary | std::ios::ate);
   if (!f) return false;
   std::streamoff size = f.tellg();
@@ -108,6 +111,7 @@ static bool extractAssets(const std::string &exe, std::string &outIndexHtml) {
     }
   }
   outIndexHtml = webDir + "\\index.html";
+  outWebDir = webDir;
   return true;
 }
 
@@ -168,16 +172,157 @@ static void makeFrameless(HWND hwnd) {
   PostMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(cx, cy));
 }
 
+
+// ── Локальный HTTP-сервер для ассетов ────────────────────────────────────
+// Нужен, потому что Chromium/WebView2 блокирует ES-модули с file:// (белый экран),
+// а origin на http://127.0.0.1:5173 даёт стабильный localStorage между запусками.
+static std::string g_webDir;
+static int g_port = 5173;
+
+static std::string mimeOf(const std::string &path) {
+  auto ends = [&](const char *ext) {
+    size_t n = std::string(ext).size();
+    return path.size() >= n && path.compare(path.size() - n, n, ext) == 0;
+  };
+  if (ends(".html")) return "text/html; charset=utf-8";
+  if (ends(".js") || ends(".mjs")) return "text/javascript; charset=utf-8";
+  if (ends(".css")) return "text/css; charset=utf-8";
+  if (ends(".json")) return "application/json";
+  if (ends(".woff2")) return "font/woff2";
+  if (ends(".woff")) return "font/woff";
+  if (ends(".png")) return "image/png";
+  if (ends(".jpg") || ends(".jpeg")) return "image/jpeg";
+  if (ends(".svg")) return "image/svg+xml";
+  if (ends(".ico")) return "image/x-icon";
+  return "application/octet-stream";
+}
+
+static std::string urlDecode(const std::string &s) {
+  std::string out;
+  for (size_t i = 0; i < s.size(); i++) {
+    if (s[i] == '%' && i + 2 < s.size()) {
+      auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return 0;
+      };
+      out += static_cast<char>(hex(s[i + 1]) * 16 + hex(s[i + 2]));
+      i += 2;
+    } else if (s[i] == '+') out += ' ';
+    else out += s[i];
+  }
+  return out;
+}
+
+static void serveConn(SOCKET c) {
+  std::string req;
+  char buf[4096];
+  while (req.find("\r\n\r\n") == std::string::npos && req.size() < 16384) {
+    int n = recv(c, buf, sizeof(buf), 0);
+    if (n <= 0) { closesocket(c); return; }
+    req.append(buf, n);
+  }
+  // первая строка: METHOD path HTTP/...
+  std::string method, rawPath;
+  {
+    auto sp1 = req.find(' ');
+    auto sp2 = req.find(' ', sp1 + 1);
+    method = req.substr(0, sp1);
+    rawPath = req.substr(sp1 + 1, sp2 - sp1 - 1);
+  }
+  auto q = rawPath.find('?');
+  if (q != std::string::npos) rawPath = rawPath.substr(0, q);
+  std::string path = urlDecode(rawPath);
+  if (path.empty() || path == "/") path = "/index.html";
+  for (auto &ch : path) if (ch == '/') ch = '\\';
+
+  auto sendAll = [&](const std::string &data) {
+    const char *p = data.data();
+    size_t left = data.size();
+    while (left > 0) {
+      int n = send(c, p, static_cast<int>(left), 0);
+      if (n <= 0) break;
+      p += n; left -= n;
+    }
+  };
+
+  if (method != "GET" && method != "HEAD") {
+    sendAll("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    closesocket(c); return;
+  }
+  if (path.find("..") != std::string::npos) {
+    sendAll("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    closesocket(c); return;
+  }
+
+  std::string full = g_webDir + path;
+  std::ifstream f(full, std::ios::binary | std::ios::ate);
+  if (!f) {
+    std::string body = "Hopify: file not found: " + path;
+    sendAll("HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " +
+            std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+    closesocket(c); return;
+  }
+  std::streamoff len = f.tellg();
+  f.seekg(0);
+  std::string header = "HTTP/1.1 200 OK\r\nContent-Type: " + mimeOf(path) +
+                       "\r\nContent-Length: " + std::to_string(len) +
+                       "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+  sendAll(header);
+  if (method == "GET") {
+    std::vector<char> data(static_cast<size_t>(len));
+    if (len > 0) f.read(data.data(), len);
+    sendAll(std::string(data.data(), data.size()));
+  }
+  closesocket(c);
+}
+
+static bool startHttpServer(const std::string &webDir) {
+  g_webDir = webDir;
+  WSADATA wsa{};
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
+  SOCKET listenSock = INVALID_SOCKET;
+  for (int port = 5173; port <= 5180 && listenSock == INVALID_SOCKET; port++) {
+    SOCKET sck = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (sck == INVALID_SOCKET) continue;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+    addr.sin_port = htons(static_cast<u_short>(port));
+    if (bind(sck, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0 &&
+        listen(sck, 32) == 0) {
+      listenSock = sck;
+      g_port = port;
+    } else {
+      closesocket(sck);
+    }
+  }
+  if (listenSock == INVALID_SOCKET) return false;
+  std::thread([listenSock]() {
+    while (true) {
+      SOCKET c = accept(listenSock, nullptr, nullptr);
+      if (c == INVALID_SOCKET) break;
+      serveConn(c);
+    }
+  }).detach();
+  return true;
+}
+
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  std::string indexHtml;
-  if (!extractAssets(exePath(), indexHtml)) {
+  std::string indexHtml, webDir;
+  if (!extractAssets(exePath(), indexHtml, webDir)) {
     die("Не удалось распаковать встроенные файлы Hopify.\n"
         "Проверь, что exe не повреждён и папка не в защищённом месте.");
     return 1;
   }
 
+  {
+    std::string userdata = dirOf(webDir) + "\\userdata";
+    _putenv_s("WEBVIEW2_USER_DATA_FOLDER", userdata.c_str());
+  }
   webview_t w = webview_create(0, nullptr);
   if (!w) { die("WebView2 недоступен.\nНужен Microsoft Edge WebView2 Runtime (на Windows 11 он уже установлен)."); return 1; }
   webview_set_title(w, "Hopify");
@@ -188,8 +333,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   webview_bind(w, "desktop_cmd", onDesktopCmd, w);
   webview_bind(w, "check_war_thunder", onCheckWarThunder, w);
 
-  std::string url = "file:///" + indexHtml;
-  for (auto &c : url) if (c == '\\') c = '/';
+  if (!startHttpServer(webDir)) {
+    die("Не удалось поднять локальный сервер на 127.0.0.1:5173-5180.\nПорт занят другим приложением?");
+    return 1;
+  }
+  std::string url = "http://127.0.0.1:" + std::to_string(g_port) + "/index.html";
   webview_navigate(w, url.c_str());
   webview_run(w);
   webview_destroy(w);

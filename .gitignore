@@ -11,3 +11,5 @@ icons/icon-source.png
 tsconfig.tsbuildinfo
 dist-exe/
 dist-single/
+dist-main/
+dist-island/

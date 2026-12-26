@@ -55,7 +55,7 @@ def main():
     cmd = [zig, "c++", "-target", "x86_64-windows-gnu", "-O2", "-std=c++17",
            "-Inative/vendor", os.path.join(ROOT, "native", "main.cc"), stubs_o, loader,
            "-Wl,--subsystem=windows", "-Wl,--dynamicbase", "-Wl,--nxcompat",
-           "-lole32", "-loleaut32", "-lgdi32", "-lcomctl32", "-lshell32", "-lshlwapi", "-ldwmapi", "-lversion",
+           "-lole32", "-loleaut32", "-lws2_32", "-lgdi32", "-lcomctl32", "-lshell32", "-lshlwapi", "-ldwmapi", "-lversion",
            "-o", tmp_exe]
     print("[native] компилирую:", " ".join(cmd))
     r = subprocess.run(cmd, capture_output=True, text=True)

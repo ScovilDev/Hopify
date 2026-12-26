@@ -9,10 +9,15 @@ export default defineConfig({
   base: './', // относительные ассеты: Tauri, Electron и костыльный Hopify.exe грузят всё с диска
   build: {
     rollupOptions: {
-      input: {
-        main: resolve(__dirname, 'index.html'),
-        island: resolve(__dirname, 'island.html'),
-      },
+      // HOP_ENTRY=main|island — собрать только один вход (нужно для однофайловых сборок без shared-chunk)
+      input: process.env.HOP_ENTRY === 'main'
+        ? { main: resolve(__dirname, 'index.html') }
+        : process.env.HOP_ENTRY === 'island'
+          ? { island: resolve(__dirname, 'island.html') }
+          : {
+              main: resolve(__dirname, 'index.html'),
+              island: resolve(__dirname, 'island.html'),
+            },
     },
   },
   server: {
