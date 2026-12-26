@@ -10,8 +10,8 @@
  *   profiles(id, nick, provider, role, donor_total, created_at)
  *   play_history(account_id, track_id, title, artist, counted, started_at)
  *   donations(id, account_id, amount, status)
- * Роль owner выдаётся БД-триггером первому профилю (id = min(created_at))
- * или в Edge Function при регистрации — клиент в этом не участвует.
+ * Роль owner локально выдаётся первому созданному профилю (store.ts),
+ * в облаке — триггером по min(created_at) в таблице profiles.
  */
 export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 export const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;

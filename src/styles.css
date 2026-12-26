@@ -1,8 +1,11 @@
 /* Hopify — Material 3 (Material You) тема. AMOLED по умолчанию. */
 :root {
+  /* M3 color roles: primary / on-primary / primary-container + surface-container-* */
   --primary: #7bf1b3; --primary-strong: #00c853; --on-primary: #052e16;
-  --primary-container: #14532d;
+  --primary-container: #14532d; --on-primary-container: #c9fbd9;
+  --error: #ffb4ab; --error-container: #93000a;
   --radius-xl: 28px; --radius-lg: 20px; --radius-md: 14px;
+  --motion-emphasized: cubic-bezier(0.2, 0, 0, 1); /* M3 emphasized easing */
   --font: "Roboto Flex", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 [data-theme="amoled"] {
@@ -85,7 +88,7 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 .mock-badge { display: inline-flex; align-items: center; gap: 5px; background: #3a2a00; color: #ffd54f; border: 1px solid #6d5200; padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
 
 .view { max-width: 1080px; margin: 0 auto; }
-.fade { animation: fade .3s ease; } @keyframes fade { from { opacity: 0; transform: translateY(6px); } }
+.fade { animation: fade .32s var(--motion-emphasized); } @keyframes fade { from { opacity: 0; transform: translateY(6px); } }
 .sec-title { display: flex; align-items: center; gap: 10px; font-size: 21px; margin: 30px 0 14px; }
 .sec-title .material-symbols-rounded { color: var(--primary); }
 .muted { color: var(--on-surface-2); }
@@ -205,7 +208,7 @@ input[type="range"]::-moz-range-thumb { width: 15px; height: 15px; border-radius
   background: rgba(8,8,10,.92); color: #f4f4f7; border: 1px solid rgba(255,255,255,.12);
   border-radius: 999px; padding: 9px 18px; min-width: 250px; max-width: 440px;
   box-shadow: 0 18px 44px rgba(0,0,0,.55); backdrop-filter: blur(16px);
-  transition: border-radius .3s cubic-bezier(.4,0,.2,1), padding .3s; cursor: pointer;
+  transition: border-radius .35s var(--motion-emphasized), padding .35s var(--motion-emphasized); cursor: pointer;
   -webkit-app-region: no-drag;
 }
 .island.open { border-radius: 30px; padding: 14px 18px 10px; }
@@ -291,12 +294,6 @@ kbd { background: var(--surface-3); border: 1px solid var(--outline); border-bot
 .modal-head h2 { margin: 2px 0 4px; font-size: 21px; }
 .modal-head .icon-btn { margin-left: auto; }
 .modal-head img { border-radius: 12px; }
-.oauth-list { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 4px; }
-.oauth-btn { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 18px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--outline); font-weight: 650; font-size: 15px; transition: .18s; text-align: left; }
-.oauth-btn:hover { border-color: var(--primary); background: var(--surface-3); }
-.oauth-btn small { margin-left: auto; color: var(--on-surface-2); font-weight: 400; font-size: 11.5px; }
-.oauth-dot { width: 32px; height: 32px; border-radius: 50%; color: #111; display: flex; align-items: center; justify-content: center; font-weight: 900; flex: none; text-shadow: none; }
-.oauth-note { display: flex; gap: 10px; align-items: flex-start; background: #3a2a00; border: 1px solid #6d5200; color: #ffe08a; border-radius: var(--radius-md); padding: 13px 15px; font-size: 13px; line-height: 1.45; margin-top: 14px; flex-wrap: wrap; }
 .small-note { font-size: 12.5px; margin-top: 14px; line-height: 1.5; }
 .toast { position: fixed; bottom: 116px; left: 50%; transform: translateX(-50%); z-index: 500; background: var(--primary); color: var(--on-primary); font-weight: 700; padding: 13px 22px; border-radius: 999px; display: flex; gap: 9px; align-items: center; box-shadow: 0 16px 40px rgba(0,0,0,.45); animation: fade .25s ease; max-width: 90vw; }
 
@@ -310,3 +307,6 @@ kbd { background: var(--surface-3); border: 1px solid var(--outline); border-bot
   .playerbar { grid-template-columns: 1fr; gap: 4px; padding: 8px 14px; }
   .pb-vol { display: none; }
 }
+
+.wide-btn { width: 100%; justify-content: center; }
+.modal-sub { margin: 22px 0 6px; font-size: 15px; }

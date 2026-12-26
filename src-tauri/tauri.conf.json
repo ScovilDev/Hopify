@@ -47,7 +47,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "icon": [
       "icons/icon.ico",
       "icons/icon.png",
@@ -64,11 +67,6 @@
     "resources": []
   },
   "plugins": {
-    "deep-link": {
-      "desktop": {
-        "schemes": ["hopify"]
-      }
-    },
     "shell": {
       "open": true
     }

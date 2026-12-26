@@ -6,7 +6,6 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager, WindowEvent,
 };
-use tauri_plugin_deep_link::DeepLinkExt;
 
 /// Позиционирует island-окно по центру верхнего края текущего монитора
 /// (учитывает DPI через scale_factor и размер монитора).
@@ -52,11 +51,7 @@ fn check_war_thunder() -> bool {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
-            // Deep-link hopify://auth для OAuth-редиректа провайдеров
-            let _ = app.deep_link().register("hopify");
-
             // Dynamic Island поверх экрана, по центру текущего монитора
             position_island(&app.handle());
 

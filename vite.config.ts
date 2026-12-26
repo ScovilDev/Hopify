@@ -6,7 +6,7 @@ import { resolve } from 'path';
 export default defineConfig({
   plugins: [react()],
   // Tauri подгружает ассеты с относительного пути в прод-сборке
-  base: process.env.TAURI_ENV_PLATFORM ? './' : '/',
+  base: './', // относительные ассеты: Tauri, Electron и костыльный Hopify.exe грузят всё с диска
   build: {
     rollupOptions: {
       input: {

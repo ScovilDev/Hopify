@@ -38,7 +38,7 @@ export interface Account {
   id: string;
   nick: string;
   email?: string;
-  provider: 'google' | 'yandex' | 'vk' | 'local' | 'guest';
+  provider: 'local' | 'guest';
   avatarSeed: number;
   role: 'owner' | 'user';
   createdAt: number;

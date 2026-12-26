@@ -9,3 +9,5 @@ src-tauri/gen/
 .vscode/
 icons/icon-source.png
 tsconfig.tsbuildinfo
+dist-exe/
+dist-single/

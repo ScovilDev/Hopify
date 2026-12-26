@@ -12,7 +12,6 @@ import {
 import { allTagsOf, TAG_DEFS, tagDef } from './lib/tags';
 import { getBrowse, getTrending, isMockForced, searchTracks, setMockForced, usingMock } from './lib/musicApi';
 import { rankSimilar, recommendationQueries, isRussianTrack, isVibeTrack } from './lib/recommendations';
-import { OAUTH_CONFIG, isOAuthConfigured, startOAuth, type Provider } from './lib/auth';
 import type { IslandCommand } from './lib/islandBus';
 
 type View = 'home' | 'search' | 'queue' | 'profile' | 'donate' | 'settings';
@@ -184,7 +183,7 @@ function Shell(props: ShellProps) {
         </div>
         <button className="profile-chip" onClick={() => setView('profile')}>
           <Avatar seed={props.account.avatarSeed} nick={props.account.nick} size={36} />
-          <span className="pc-meta"><b>{props.account.nick}</b><small>{props.account.role === 'owner' ? 'Владелец' : props.account.provider}</small></span>
+          <span className="pc-meta"><b>{props.account.nick}</b><small>{props.account.role === 'owner' ? 'Владелец' : props.account.provider === 'guest' ? 'гость' : 'локальный профиль'}</small></span>
           <Icon name="keyboard_arrow_right" />
         </button>
       </aside>
@@ -195,11 +194,11 @@ function Shell(props: ShellProps) {
           <div className="topbar-actions">
             {usingMock && <span className="mock-badge" data-tip="API недоступен — включён мок-режим с демо-треками. Лечится в Настройках или переменной VITE_MUSIC_API_BASE."><Icon name="science" size={16} /> мок-API</span>}
             <button className="icon-btn" title="Dynamic Island" onClick={() => props.setIslandOn(!props.islandOn)}>
-              <Icon name="dock_to_top" filled={props.islandOn} />
+              <Icon name="picture_in_picture_alt" filled={props.islandOn} />
             </button>
             <button className="tonal-btn" onClick={() => setAuthOpen(true)}>
               <Icon name={props.account.provider === 'guest' ? 'login' : 'manage_accounts'} size={19} />
-              {props.account.provider === 'guest' ? 'Войти' : props.account.nick}
+              {props.account.provider === 'guest' ? 'Профили' : props.account.nick}
             </button>
           </div>
         </header>
@@ -411,7 +410,7 @@ function ProfileView(props: ShellProps & { openAuth: () => void; showToast: (m: 
         <Avatar seed={account.avatarSeed} nick={account.nick} size={96} />
         <div>
           <h1>{account.nick} {isOwner && <span className="owner-crown" data-tip={tagDef('owner').hint}><Icon name="crown" filled size={24} />Владелец</span>}</h1>
-          <p className="muted">{account.email || 'Гостевой профиль'} · {account.provider} · с {new Date(account.createdAt).toLocaleDateString('ru-RU')}</p>
+          <p className="muted">{account.email || (account.provider === 'guest' ? 'Гостевой профиль' : 'Локальный профиль')} · {account.provider === 'guest' ? 'гость' : 'локальный профиль'} · с {new Date(account.createdAt).toLocaleDateString('ru-RU')}</p>
           <div className="tags-row">
             {tags.length ? tags.map(id => <TagBadge key={id} id={id} />) : <span className="muted">Тегов пока нет — слушай музыку, и они появятся сами.</span>}
           </div>
@@ -565,7 +564,7 @@ function SettingsView(props: ShellProps) {
       </section>
 
       <section className="card">
-        <h3><Icon name="dock_to_top" />Dynamic Island</h3>
+        <h3><Icon name="picture_in_picture_alt" />Dynamic Island</h3>
         <label className="switch big"><input type="checkbox" checked={props.islandOn} onChange={e => props.setIslandOn(e.target.checked)} />Показывать плавающий остров поверх приложения</label>
         <p className="muted">В десктопной сборке (Tauri) это отдельное прозрачное always-on-top окно по центру верхнего края монитора — island.html. В вебе нажми на остров или нажми сюда, чтобы раскрыть.</p>
       </section>
@@ -594,64 +593,62 @@ function SettingsView(props: ShellProps) {
   );
 }
 
-/* ---------------- Авторизация ---------------- */
+/* ---------------- Профили (локальные, без OAuth) ----------------
+   Аккаунты Hopify хранятся на этом устройстве: создал профиль — он твой.
+   Первый созданный профиль автоматически получает роль owner и бейдж «Владелец».
+   Синхронизация между устройствами — опционально через Supabase (backend.ts). */
 function AuthModal({ close, refresh, showToast }: { close: () => void; refresh: () => void; showToast: (m: string) => void }) {
   const [nick, setNick] = useState('');
-  const [pending, setPending] = useState<Provider | null>(null);
+  const db = loadDB();
+  const { setDbNow } = (window as any).__hopifyDb;
 
-  const loginLocal = (provider: Provider | 'local') => {
-    const name = nick.trim() || (provider === 'local' ? 'Hopify User' : `${OAUTH_CONFIG[provider as Provider].name} User`);
-    const { setDbNow } = (window as any).__hopifyDb;
+  const create = () => {
+    const name = nick.trim() || 'Hopify User';
     let isOwner = false;
     setDbNow((d: DB) => {
       isOwner = d.accounts.length === 0;
-      registerAccount(d, name, provider, provider === 'local' ? undefined : `${provider}@hopify.app`);
+      registerAccount(d, name, 'local');
       return d;
     });
     refresh(); close();
-    showToast(isOwner ? 'Добро пожаловать, Владелец! 👑 Первый аккаунт получает бейдж «Владелец»' : `Аккаунт «${name}» создан`);
+    showToast(isOwner ? 'Добро пожаловать, Владелец! 👑 Первый аккаунт получает бейдж «Владелец»' : `Профиль «${name}» создан`);
   };
 
-  const oauth = (p: Provider) => {
-    if (isOAuthConfigured(p)) { startOAuth(p); return; }
-    // Ключей пока нет — честный демо-вход «как через провайдера», помечен в UI
-    setPending(p);
+  const switchTo = (id: string, name: string) => {
+    setDbNow((d: DB) => { d.sessionId = id; saveDB(d); return d; });
+    refresh(); close();
+    showToast(`Активный профиль: ${name}`);
   };
 
   return (
     <div className="modal-bg" onClick={close}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-head"><img src="/icons/icon.png" width="40" height="40" alt="" />
-          <div><h2>Вход в Hopify</h2><p className="muted">Первый зарегистрированный аккаунт становится владельцем 👑</p></div>
+          <div><h2>Профили Hopify</h2><p className="muted">Локальные профили на этом устройстве — без серверов и OAuth. Первый профиль становится владельцем 👑</p></div>
           <button className="icon-btn" onClick={close}><Icon name="close" /></button>
         </div>
 
-        <label className="field">Ник (для демо-входа без OAuth-ключей)
-          <input value={nick} placeholder="Например, hop_fan" onChange={e => setNick(e.target.value)} />
+        <label className="field">Ник нового профиля
+          <input value={nick} placeholder="Например, hop_fan" onChange={e => setNick(e.target.value)} onKeyDown={e => e.key === 'Enter' && create()} autoFocus />
         </label>
+        <button className="filled-btn wide-btn" onClick={create}><Icon name="person_add" size={19} />Создать профиль</button>
 
-        <div className="oauth-list">
-          {(['google', 'yandex', 'vk'] as Provider[]).map(p => (
-            <button key={p} className="oauth-btn" onClick={() => oauth(p)}>
-              <span className="oauth-dot" style={{ background: OAUTH_CONFIG[p].color }}>{OAUTH_CONFIG[p].name[0]}</span>
-              Продолжить с {OAUTH_CONFIG[p].name}
-              {!isOAuthConfigured(p) && <small>нет ключа в .env — демо-режим</small>}
-            </button>
-          ))}
-        </div>
-
-        {pending && (
-          <div className="oauth-note">
-            <Icon name="info" size={18} />
-            <span>OAuth-ключ для <b>{OAUTH_CONFIG[pending].name}</b> не задан (см. .env.example). Сейчас выполнится локальный демо-вход — данные сохранятся на этом устройстве, первый аккаунт станет владельцем.</span>
-            <button className="filled-btn small" onClick={() => loginLocal(pending)}>Войти локально</button>
-          </div>
+        {db.accounts.length > 0 && (
+          <>
+            <h4 className="modal-sub">Существующие профили</h4>
+            {db.accounts.map(acc => (
+              <div key={acc.id} className="owner-row">
+                <Avatar seed={acc.avatarSeed} nick={acc.nick} size={36} />
+                <b>{acc.nick}</b>
+                {acc.role === 'owner' && <TagBadge id="owner" />}
+                {db.sessionId === acc.id
+                  ? <span className="status approved">активен</span>
+                  : <button className="text-btn" style={{ marginLeft: 'auto' }} onClick={() => switchTo(acc.id, acc.nick)}>Переключиться</button>}
+              </div>
+            ))}
+          </>
         )}
-
-        <button className="tonal-btn wide" onClick={() => loginLocal('local')}>
-          <Icon name="person" size={19} />Создать локальный профиль
-        </button>
-        <p className="muted small-note">Подключение настоящих Google / Яндекс / VK: ключи в .env (VITE_GOOGLE_CLIENT_ID и т.д.), client_secret — только на бэкенде. Подробно — в README.</p>
+        <p className="muted small-note">Профиль, история и статистика хранятся локально (localStorage). Если позже захочешь синхронизацию между устройствами — подключается Supabase в src/lib/backend.ts, интерфейс аккаунтов от этого не меняется.</p>
       </div>
     </div>
   );

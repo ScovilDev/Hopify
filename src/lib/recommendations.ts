@@ -61,7 +61,7 @@ export function buildTasteProfile(history: PlayRecord[]): TasteProfile {
   for (const r of history) {
     const weight: number = r.completed ? 3 : r.counted ? 1.5 : r.skippedEarly ? -2.5 : 0.4;
     if (weight === 0) continue;
-    const key = r.artist.toLowerCase().split(/[, featuring|&]/)[0].trim();
+    const key = r.artist.toLowerCase().split(/,|\bfeaturing\b|&/)[0].trim();
     artists.set(key, (artists.get(key) || 0) + weight);
     if (r.language) languages.set(r.language, (languages.get(r.language) || 0) + weight);
     for (const v of vibeTags(r)) vibes.set(v, (vibes.get(v) || 0) + weight);
@@ -80,7 +80,7 @@ export function buildTasteProfile(history: PlayRecord[]): TasteProfile {
 export function scoreCandidate(t: Track, profile: TasteProfile, excludeIds: Set<string>): number {
   if (excludeIds.has(t.id)) return -Infinity;
   let s = 0;
-  const mainArtist = t.artist.toLowerCase().split(/[, featuring|&]/)[0].trim();
+  const mainArtist = t.artist.toLowerCase().split(/,|\bfeaturing\b|&/)[0].trim();
   s += (profile.artists.get(mainArtist) || 0) * 1.6;
   // частичное совпадение артиста
   for (const [a, w] of profile.artists) {

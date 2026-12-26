@@ -37,7 +37,7 @@ const parseDur = (d: unknown): number => {
 };
 const fmtDur = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-function normalize(raw: any): Track | null {
+export function normalize(raw: any): Track | null {
   if (!raw || typeof raw !== 'object') return null;
   const stream = raw.stream_url || raw.streamUrl || raw.url_audio || raw.audio;
   const id = String(raw.id || raw.song_id || '');
