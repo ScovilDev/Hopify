@@ -25,7 +25,7 @@ export default function PlayerBar() {
             <Icon name="shuffle" filled={p.shuffle} />
           </button>
           <button className="icon-btn big" onClick={p.prev} title="Предыдущий (история прослушивания)"><Icon name="skip_previous" filled /></button>
-          <button className="fab-play" onClick={p.toggle} title="Play / Pause (Space)" disabled={!t}>
+          <button className={`fab-play ${p.blocked ? 'blocked' : ''}`} onClick={p.toggle} title={p.blocked ? 'Браузер заблокировал автоплей — нажми Play' : 'Play / Pause (Space)'} disabled={!t}>
             <Icon name={p.playing ? 'pause' : 'play_arrow'} filled size={30} />
           </button>
           <button className="icon-btn big" onClick={p.next} title="Следующий"><Icon name="skip_next" filled /></button>
@@ -49,7 +49,7 @@ export default function PlayerBar() {
 
       <div className="pb-vol">
         <Icon name={p.volume === 0 ? 'volume_off' : p.volume < 0.5 ? 'volume_down' : 'volume_up'} size={20} />
-        <input type="range" min={0} max={1} step={0.01} value={p.volume} onChange={e => p.setVolume(Number(e.target.value))} className="vol" aria-label="Громкость" />
+        <input type="range" min={0} max={1} step={0.01} value={p.volume} onChange={e => p.setVolume(Number(e.target.value))} className="vol" style={{ '--p': `${p.volume * 100}%` } as any} aria-label="Громкость" />
         <span className="vol-val">{Math.round(p.volume * 100)}%</span>
       </div>
     </footer>

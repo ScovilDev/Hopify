@@ -14,6 +14,7 @@ export interface PlayerCtx {
   repeatOne: boolean;
   shuffle: boolean;
   error: string | null;
+  blocked: boolean; // автоплей заблокирован политикой браузера — ждём клик 
   playTrack: (track: Track, queue?: Track[]) => void;
   playQueueAt: (index: number) => void;
   toggle: () => void;
@@ -56,6 +57,8 @@ export function PlayerProvider({ children, onPlayRecord, history }: Props) {
   const [repeatOne, setRepeatOne] = useState(false);
   const [shuffle, setShuffle] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  const pendingPlay = useRef(false);
 
   // стек истории для полноценного Prev («назад» по прослушанному, а не по очереди)
   const backStack = useRef<Track[]>([]);
@@ -85,32 +88,53 @@ export function PlayerProvider({ children, onPlayRecord, history }: Props) {
     onPlayRecord(rec);
   }, [audio, onPlayRecord]);
 
-  const loadAndPlay = useCallback(async (track: Track) => {
-    setError(null);
-    const resolved = await resolveStream(track);
-    if (!resolved.streamUrl) {
-      setError('Не удалось получить поток: API не отдал stream_url для этого трека.');
-      return;
-    }
-    audio.src = resolved.streamUrl;
+  const startPlayback = useCallback((t: Track) => {
+    audio.src = t.streamUrl;
     audio.volume = volume;
     playStartedAt.current = Date.now();
     countedRef.current = false;
-    try {
-      await audio.play();
-      setPlaying(true);
-    } catch {
+    const fail = (e: any) => {
       setPlaying(false);
-      setError('Браузер заблокировал автоплей — нажми Play.');
-    }
-    // Media Session (системные медиа-клавиши Windows/macOS)
+      if (e && (e.name === 'NotAllowedError' || audio.paused)) {
+        // Политика автоплея: не красная ошибка, а мягкий стендбай —
+        // разблокируем по следующему клику/клавише (см. unlock-эффект ниже).
+        pendingPlay.current = true;
+        setBlocked(true);
+      } else {
+        setError('Не удалось запустить поток. Источник может быть недоступен.');
+      }
+    };
+    try {
+      const res: any = audio.play();
+      if (res && typeof res.catch === 'function') {
+        res.then(() => { setPlaying(true); setBlocked(false); pendingPlay.current = false; }).catch(fail);
+      } else {
+        setPlaying(true); setBlocked(false); pendingPlay.current = false;
+      }
+    } catch (e) { fail(e); }
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: resolved.title, artist: resolved.artist, album: resolved.album,
-        artwork: resolved.image ? [{ src: resolved.image, sizes: '512x512', type: 'image/jpeg' }] : [],
+        title: t.title, artist: t.artist, album: t.album,
+        artwork: t.image ? [{ src: t.image, sizes: '512x512', type: 'image/jpeg' }] : [],
       });
     }
   }, [audio, volume]);
+
+  const loadAndPlay = useCallback(async (track: Track) => {
+    setError(null);
+    // ВАЖНО: play() вызываем СИНХРОННО в таске клика (если stream_url уже есть),
+    // иначе transient activation браузера истекает за время await resolveStream
+    // и политика автоплея режет воспроизведение («заблокирован автоплей»).
+    if (track.streamUrl) startPlayback(track);
+    const resolved = await resolveStream(track);
+    if (!resolved.streamUrl) {
+      if (!track.streamUrl) {
+        setError('Не удалось получить поток: API не отдал stream_url для этого трека.');
+      }
+      return;
+    }
+    if (resolved.streamUrl !== track.streamUrl) startPlayback(resolved);
+  }, [startPlayback]);
 
   const playTrack = useCallback((track: Track, q?: Track[]) => {
     const prev = stateRef.current.current;
@@ -175,8 +199,13 @@ export function PlayerProvider({ children, onPlayRecord, history }: Props) {
 
   const toggle = useCallback(() => {
     if (!stateRef.current.current) return;
-    if (audio.paused) { void audio.play(); setPlaying(true); }
-    else { audio.pause(); setPlaying(false); }
+    if (audio.paused) {
+      const res: any = audio.play();
+      if (res && typeof res.catch === 'function') {
+        res.then(() => { setPlaying(true); setBlocked(false); pendingPlay.current = false; })
+           .catch(() => { pendingPlay.current = true; setBlocked(true); });
+      } else { setPlaying(true); setBlocked(false); pendingPlay.current = false; }
+    } else { audio.pause(); setPlaying(false); }
   }, [audio]);
 
   const seek = useCallback((sec: number) => { audio.currentTime = sec; setPosition(sec); }, [audio]);
@@ -213,6 +242,25 @@ export function PlayerProvider({ children, onPlayRecord, history }: Props) {
       audio.removeEventListener('error', onErr);
     };
   }, [audio, commitRecord, nextTrack, current?.duration]);
+
+  // Разблокировка автоплея по первому жесту (клик/клавиша) после отказа браузера
+  useEffect(() => {
+    const unlock = () => {
+      if (!pendingPlay.current || !audio.paused || !stateRef.current.current) return;
+      pendingPlay.current = false;
+      const res: any = audio.play();
+      if (res && typeof res.catch === 'function') {
+        res.then(() => { setPlaying(true); setBlocked(false); })
+           .catch(() => { pendingPlay.current = true; setBlocked(true); });
+      } else { setPlaying(true); setBlocked(false); }
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [audio]);
 
   // Media Session handlers (системные клавиши)
   useEffect(() => {
@@ -261,7 +309,7 @@ export function PlayerProvider({ children, onPlayRecord, history }: Props) {
   const value: PlayerCtx = {
     current, queue, playing, position,
     duration: duration || current?.duration || 0,
-    volume, repeatOne, shuffle, error,
+    volume, repeatOne, shuffle, error, blocked,
     playTrack, playQueueAt, toggle,
     next: () => void nextTrack(true), prev: prevTrack, seek, setVolume,
     toggleRepeat: () => setRepeatOne(v => !v),

@@ -41,6 +41,7 @@ export default function IslandView({ state, onCommand }: {
           </div>
           <div className="island-seek">
             <input type="range" min={0} max={Math.max(1, state.duration)} step={1} value={state.position}
+              style={{ '--p': `${pct}%` } as any}
               onChange={e => cmd({ type: 'seek', value: Number(e.target.value) })} />
             <div className="island-seekbar"><i style={{ width: `${pct}%` }} /></div>
           </div>

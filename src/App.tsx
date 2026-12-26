@@ -237,7 +237,7 @@ function Shell(props: ShellProps) {
         {view === 'settings' && <SettingsView {...props} />}
       </main>
 
-      {props.islandOn && (
+      {props.islandOn && !isDesktopApp && (
         <div className="island-overlay">
           <IslandView
             state={{

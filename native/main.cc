@@ -339,7 +339,36 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   }
   std::string url = "http://127.0.0.1:" + std::to_string(g_port) + "/index.html";
   webview_navigate(w, url.c_str());
+
+  // ── Dynamic Island: отдельное прозрачное окно поверх экрана (не внутри приложения) ──
+  webview_t island = webview_create(0, nullptr);
+  if (island) {
+    HWND ih = static_cast<HWND>(webview_get_window(island));
+    if (ih) {
+      makeFrameless(ih);
+      LONG_PTR ex = GetWindowLongPtrW(ih, GWL_EXSTYLE);
+      SetWindowLongPtrW(ih, GWL_EXSTYLE, ex | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW);
+      SetLayeredWindowAttributes(ih, 0, 255, LWA_ALPHA);
+      // по центру верхней части основного монитора (рабочая область, с учётом DPI — в пикселях)
+      HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(mi);
+      int ix = 0, iy = 14;
+      if (GetMonitorInfoW(mon, &mi)) {
+        RECT work = mi.rcWork;
+        ix = work.left + ((work.right - work.left) - 480) / 2;
+        iy = work.top + 12;
+      }
+      webview_set_size(island, 480, 190, WEBVIEW_HINT_FIXED);
+      SetWindowPos(ih, HWND_TOPMOST, ix, iy, 480, 190, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      PostMessageW(ih, WM_SIZE, SIZE_RESTORED, MAKELPARAM(480, 190));
+    }
+    std::string islandUrl = "http://127.0.0.1:" + std::to_string(g_port) + "/island.html";
+    webview_navigate(island, islandUrl.c_str());
+  }
+
   webview_run(w);
+  if (island) webview_destroy(island);
   webview_destroy(w);
   CoUninitialize();
   return 0;

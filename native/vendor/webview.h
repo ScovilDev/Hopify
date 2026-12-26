@@ -2358,6 +2358,16 @@ private:
           webview->AddRef();
           m_controller = controller;
           m_webview = webview;
+          // Hopify patch: прозрачный фон окна (Dynamic Island — отдельное окно поверх экрана)
+          {
+            ICoreWebView2Controller2 *c2 = nullptr;
+            if (controller->QueryInterface(IID_ICoreWebView2Controller2,
+                                           (void **)&c2) == S_OK && c2) {
+              COREWEBVIEW2_COLOR transparentColor{0, 0, 0, 0};
+              c2->put_DefaultBackgroundColor(transparentColor);
+              c2->Release();
+            }
+          }
           flag.clear();
         });
 
