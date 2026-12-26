@@ -140,7 +140,15 @@ export function setManualTag(db: DB, accountId: string, tag: Account['manualTags
 
 export function pushSearchHistory(db: DB, q: string) {
   const query = q.trim();
-  if (!query) return;
-  db.searchHistory = [query, ...db.searchHistory.filter(x => x.toLowerCase() !== query.toLowerCase())].slice(0, 12);
+  if (query.length < 3) return; // не засоряем историю обрывками ввода («I», «IK», «I Ki»…)
+  const lower = query.toLowerCase();
+  db.searchHistory = [
+    query,
+    // дубли и строгие префиксы этого запроса (обрывки, которые вели к нему) — вон
+    ...db.searchHistory.filter(x => {
+      const xl = x.toLowerCase();
+      return xl !== lower && !(lower.length > xl.length && lower.startsWith(xl));
+    }),
+  ].slice(0, 10);
   saveDB(db);
 }

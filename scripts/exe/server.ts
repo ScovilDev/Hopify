@@ -26,8 +26,28 @@ function openBrowser(url: string) {
   } catch { /* браузер откроют вручную по адресу из консоли */ }
 }
 
-function handler(req: Request) {
-  const { pathname } = new URL(req.url);
+async function handler(req: Request) {
+  const url = new URL(req.url);
+  const { pathname } = url;
+  // Прокси к музыкальному API: прямой fetch с 127.0.0.1 режется CORS, серверный — нет.
+  if (pathname.startsWith("/api-music/")) {
+    try {
+      const upstream = `https://zade-music-api-dun.vercel.app${pathname.slice("/api-music".length)}${url.search}`;
+      const res = await fetch(upstream, { headers: { "User-Agent": "Hopify/1.0" } });
+      const body = await res.text();
+      return new Response(body, {
+        status: res.status,
+        headers: {
+          "Content-Type": res.headers.get("content-type") || "application/json; charset=utf-8",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    } catch (e) {
+      return new Response(JSON.stringify({ success: false, error: String(e) }), {
+        status: 502, headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
   if (pathname.includes("island")) {
     return new Response(islandHtml, { headers: { "Content-Type": "text/html; charset=utf-8" } });
   }

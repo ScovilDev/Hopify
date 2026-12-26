@@ -14,6 +14,7 @@
 #include "vendor/webview.h"
 
 #include <windows.h>
+#include <winhttp.h>
 #include <tlhelp32.h>
 #include <shlwapi.h>
 #include <dwmapi.h>
@@ -172,6 +173,16 @@ static BOOL CALLBACK enumIslandChild(HWND hwnd, LPARAM) {
   return TRUE;
 }
 
+// Иконка приложения в таскбаре/заголовке (ресурс иконки №1 из .rc, см. build-native.py)
+static void setWindowIcons(HWND hwnd) {
+  if (!hwnd) return;
+  HMODULE hmod = GetModuleHandleW(nullptr);
+  HICON big = (HICON)LoadImageW(hmod, MAKEINTRESOURCEW(1), IMAGE_ICON, 32, 32, LR_SHARED);
+  HICON small = (HICON)LoadImageW(hmod, MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, LR_SHARED);
+  if (big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)big);
+  if (small) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small);
+}
+
 static void makeFrameless(HWND hwnd) {
   LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
   style &= ~(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
@@ -228,6 +239,42 @@ static std::string urlDecode(const std::string &s) {
   return out;
 }
 
+// Прокси к музыкальному API: /api-music/* -> https://zade-music-api-dun.vercel.app/*
+// Прямой fetch из страницы на 127.0.0.1 режется CORS — отсюда поиск уходил в мок.
+static int proxyApi(const std::string &path, std::string &out) {
+  out = "{\"success\":false,\"error\":\"upstream unavailable\"}";
+  HINTERNET hSession = WinHttpOpen(L"Hopify/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!hSession) return 502;
+  WinHttpSetTimeouts(hSession, 5000, 5000, 10000, 20000);
+  HINTERNET hConnect = WinHttpConnect(hSession, L"zade-music-api-dun.vercel.app", INTERNET_DEFAULT_HTTPS_PORT, 0);
+  if (!hConnect) { WinHttpCloseHandle(hSession); return 502; }
+  std::wstring wpath;
+  for (char ch : path) wpath += (wchar_t)(unsigned char)ch;
+  HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", wpath.c_str(), nullptr, WINHTTP_NO_REFERER,
+                                      WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+  int status = 502;
+  if (hReq) {
+    if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(hReq, nullptr)) {
+      std::string body;
+      DWORD avail = 0;
+      while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+        std::vector<char> buf(avail);
+        DWORD readn = 0;
+        if (!WinHttpReadData(hReq, buf.data(), avail, &readn) || readn == 0) break;
+        body.append(buf.data(), readn);
+      }
+      // Статус не важен: API при ошибке отдаёт JSON с success:false — клиент это разрулит.
+      if (!body.empty()) { out = body; status = 200; }
+    }
+    WinHttpCloseHandle(hReq);
+  }
+  WinHttpCloseHandle(hConnect);
+  WinHttpCloseHandle(hSession);
+  return status;
+}
+
 static void serveConn(SOCKET c) {
   std::string req;
   char buf[4096];
@@ -244,6 +291,7 @@ static void serveConn(SOCKET c) {
     method = req.substr(0, sp1);
     rawPath = req.substr(sp1 + 1, sp2 - sp1 - 1);
   }
+  std::string rawPathFull = rawPath; // с query-строкой — нужен прокси к API
   auto q = rawPath.find('?');
   if (q != std::string::npos) rawPath = rawPath.substr(0, q);
   std::string path = urlDecode(rawPath);
@@ -262,6 +310,16 @@ static void serveConn(SOCKET c) {
 
   if (method != "GET" && method != "HEAD") {
     sendAll("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    closesocket(c); return;
+  }
+  if (rawPathFull.rfind("/api-music/", 0) == 0) {
+    std::string body;
+    int status = proxyApi(rawPathFull.substr(10), body); // без "/api-music"
+    sendAll("HTTP/1.1 " + std::to_string(status) + (status == 200 ? " OK" : " Error") +
+            "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " +
+            std::to_string(body.size()) +
+            "\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+    if (method == "GET") sendAll(body);
     closesocket(c); return;
   }
   if (path.find("..") != std::string::npos) {
@@ -341,7 +399,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   webview_set_title(w, "Hopify");
   webview_set_size(w, 1280, 820, WEBVIEW_HINT_NONE);
   HWND hwnd = static_cast<HWND>(webview_get_window(w));
-  if (hwnd) makeFrameless(hwnd);
+  if (hwnd) { makeFrameless(hwnd); setWindowIcons(hwnd); }
 
   webview_bind(w, "desktop_cmd", onDesktopCmd, w);
   webview_bind(w, "check_war_thunder", onCheckWarThunder, w);
@@ -362,6 +420,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     HWND ih = static_cast<HWND>(webview_get_window(island));
     if (ih) {
       makeFrameless(ih);
+      setWindowIcons(ih);
       LONG_PTR ex = GetWindowLongPtrW(ih, GWL_EXSTYLE);
       SetWindowLongPtrW(ih, GWL_EXSTYLE, (ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW) & ~WS_EX_LAYERED);
       // DWM-стекло на всю клиентскую область: прозрачные пиксели WebView2 показывают рабочий стол.

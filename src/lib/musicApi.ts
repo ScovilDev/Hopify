@@ -59,7 +59,11 @@ export function normalize(raw: any): Track | null {
 }
 
 async function fetchJson(path: string, timeout = 12000): Promise<any> {
-  const bases = [API_BASE, '/api-music'];
+  // С localhost (десктоп-хост/Bun/vite-dev) прямой запрос к API режется CORS —
+  // наши серверы проксируют /api-music/* на upstream, поэтому прокси идёт первым.
+  const bases = (location.hostname === '127.0.0.1' || location.hostname === 'localhost')
+    ? ['/api-music', API_BASE]
+    : [API_BASE, '/api-music'];
   let lastErr: unknown;
   for (const base of bases) {
     try {

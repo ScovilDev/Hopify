@@ -52,10 +52,16 @@ def main():
     stubs_o = tmp_exe + ".stubs.o"
     subprocess.run([zig, "cc", "-target", "x86_64-windows-gnu", "-O2", "-c",
                     os.path.join(ROOT, "native", "locale_stubs.c"), "-o", stubs_o], check=True)
+    # иконка приложения: .rc -> .res через zig rc, ресурс №1 (CRT_PATH в resource script)
+    icon_path = os.path.join(ROOT, "public", "icons", "icon.ico")
+    rc_path = tmp_exe + ".rc"; res_path = tmp_exe + ".res"
+    with open(rc_path, "w") as f:
+        f.write(f'1 ICON "{icon_path.replace(chr(92), "/")}"\n')
+    subprocess.run([zig, "rc", "--", rc_path, res_path], check=True)  # "--": абсолютный путь иначе парсится как опция
     cmd = [zig, "c++", "-target", "x86_64-windows-gnu", "-O2", "-std=c++17",
-           "-Inative/vendor", os.path.join(ROOT, "native", "main.cc"), stubs_o, loader,
+           "-Inative/vendor", os.path.join(ROOT, "native", "main.cc"), stubs_o, res_path, loader,
            "-Wl,--subsystem=windows", "-Wl,--dynamicbase", "-Wl,--nxcompat",
-           "-lole32", "-loleaut32", "-lws2_32", "-lgdi32", "-lcomctl32", "-lshell32", "-lshlwapi", "-ldwmapi", "-lversion",
+           "-lole32", "-loleaut32", "-lws2_32", "-lwinhttp", "-lgdi32", "-lcomctl32", "-lshell32", "-lshlwapi", "-ldwmapi", "-lversion",
            "-o", tmp_exe]
     print("[native] компилирую:", " ".join(cmd))
     r = subprocess.run(cmd, capture_output=True, text=True)

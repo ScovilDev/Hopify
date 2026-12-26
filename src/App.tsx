@@ -426,7 +426,7 @@ function SearchView({ db, refresh }: { db: DB; refresh: () => void }) {
       setResults(res);
       setLoading(false);
       const d = loadDB(); pushSearchHistory(d, queryTrim); refresh();
-    }, 450); // дебаунс
+    }, 600); // дебаунс
   };
 
   const list = q.trim() ? results : browse;
