@@ -18,6 +18,10 @@ export const API_BASE =
   'https://zade-music-api-dun.vercel.app';
 
 export let usingMock = false;
+
+/** Страница отдана нашим локальным сервером (десктоп-хост/Bun/vite-dev) — есть прокси. */
+export const localServing =
+  typeof location !== 'undefined' && (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
 let mockForced = localStorage.getItem('hopify:mock') === '1';
 
 export function setMockForced(v: boolean) {
@@ -50,7 +54,11 @@ export function normalize(raw: any): Track | null {
     album: String(raw.album || ''),
     duration: dur, durationLabel: raw.durationLabel || (typeof raw.duration === 'string' ? raw.duration : fmtDur(dur)),
     image: String(raw.image || raw.cover || raw.thumbnail || ''),
-    streamUrl: String(stream || ''),
+    // CDN стримов (saavn и др.) режет прямые ссылки с localhost Referer/Origin —
+    // на локальных серверах гоняем аудио через свой прокси /api-stream.
+    streamUrl: stream && localServing && /^https?:\/\//i.test(String(stream))
+      ? `/api-stream?u=${encodeURIComponent(String(stream))}`
+      : String(stream || ''),
     language: String(raw.language || '').toLowerCase(),
     year: String(raw.year || ''),
     label: String(raw.label || ''),

@@ -29,6 +29,31 @@ function openBrowser(url: string) {
 async function handler(req: Request) {
   const url = new URL(req.url);
   const { pathname } = url;
+  // Прокси стримов: CDN режет прямые ссылки с localhost — гоняем аудио через себя (с Range для seek).
+  if (pathname === "/api-stream") {
+    const target = url.searchParams.get("u");
+    if (!target) return new Response("no url", { status: 400 });
+    try {
+      const headers: Record<string, string> = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+      };
+      const range = req.headers.get("range");
+      if (range) headers["Range"] = range;
+      const res = await fetch(target, { headers });
+      const out = new Headers();
+      for (const h of ["content-type", "content-length", "content-range", "accept-ranges"]) {
+        const v = res.headers.get(h);
+        if (v) out.set(h, v);
+      }
+      out.set("Access-Control-Allow-Origin", "*");
+      out.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
+      return new Response(res.body, { status: res.status, headers: out });
+    } catch (e) {
+      return new Response(JSON.stringify({ success: false, error: String(e) }), {
+        status: 502, headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
   // Прокси к музыкальному API: прямой fetch с 127.0.0.1 режется CORS, серверный — нет.
   if (pathname.startsWith("/api-music/")) {
     try {
