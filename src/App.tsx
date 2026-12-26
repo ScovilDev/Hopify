@@ -11,7 +11,7 @@ import {
 } from './lib/store';
 import { allTagsOf, TAG_DEFS, tagDef } from './lib/tags';
 import { getBrowse, getTrending, isMockForced, searchTracks, setMockForced, usingMock } from './lib/musicApi';
-import { rankSimilar, recommendationQueries, isRussianTrack, isVibeTrack } from './lib/recommendations';
+import { hasTaste, rankPopular, rankSimilar, recommendationQueries, isRussianTrack, isVibeTrack } from './lib/recommendations';
 import type { IslandCommand } from './lib/islandBus';
 
 type View = 'home' | 'search' | 'queue' | 'profile' | 'donate' | 'settings';
@@ -271,6 +271,8 @@ function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRe
   const [similar, setSimilar] = useState<Track[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const personalized = hasTaste(history);
+
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -278,11 +280,16 @@ function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRe
       const trend = await getTrending(24).catch(() => []);
       if (!alive) return;
       setTrending(trend);
-      // «Похожее на то, что ты слушаешь»: запросы строятся из вкуса, результат ранжируется движком
-      const queries = recommendationQueries(history, player.current || undefined);
-      const pool: Track[] = [...trend];
-      for (const q of queries) { try { pool.push(...await searchTracks(q, 15)); } catch { /* noop */ } }
-      if (alive) setSimilar(rankSimilar(pool, history, 12));
+      if (personalized) {
+        // «Похожее на то, что ты слушаешь»: запросы строятся из вкуса, результат ранжируется движком
+        const queries = recommendationQueries(history, player.current || undefined);
+        const pool: Track[] = [...trend];
+        for (const q of queries) { try { pool.push(...await searchTracks(q, 15)); } catch { /* noop */ } }
+        if (alive) setSimilar(rankSimilar(pool, history, 12));
+      } else {
+        // Новичок без истории: наверху — популярный чарт в порядке API (никакого случайного поиска)
+        if (alive) setSimilar(rankPopular(trend, history, 12));
+      }
       setLoading(false);
     })();
     return () => { alive = false; };
@@ -290,6 +297,10 @@ function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRe
   }, []);
 
   const playFrom = (list: Track[], t: Track) => player.playTrack(t, list);
+  // Чарт ниже верхнего блока: у персоналки — весь с #1, у новичка — остаток чарта без дублей наверху
+  const topIds = new Set(similar.map(t => t.id));
+  const chartRest = personalized ? trending : trending.filter(t => !topIds.has(t.id));
+  const chartOffset = personalized ? 0 : trending.length - chartRest.length;
 
   return (
     <div className="view fade">
@@ -321,7 +332,9 @@ function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRe
           <>
             <div className="hero-eyebrow"><Icon name="graphic_eq" size={18} /> музыкальный плеер · material 3</div>
             <h1 className="hero-title">С возвращением<br />в Hopify</h1>
-            <p className="hero-sub">Рекомендации строятся из твоей истории: артисты, язык, вайб и дослушивание.</p>
+            <p className="hero-sub">{personalized
+              ? 'Рекомендации строятся из твоей истории: артисты, язык, вайб и дослушивание.'
+              : 'Главные хиты сейчас — популярные треки из чарта. Послушай несколько песен, и подборка станет персональной.'}</p>
             <div className="hero-progress-row">
               <button className="filled-btn big-link" onClick={goSearch}><Icon name="search" size={19} />Найти музыку</button>
               {similar[0] && (
@@ -336,19 +349,26 @@ function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRe
 
       {!loading && similar.length > 0 && (
         <section>
-          <h2 className="sec-title"><Icon name="auto_awesome" filled />Похожее на то, что ты слушаешь</h2>
+          <h2 className="sec-title">{personalized
+            ? <><Icon name="auto_awesome" filled />Похожее на то, что ты слушаешь</>
+            : <><Icon name="whatshot" filled />Популярное сейчас</>}</h2>
           <div className="track-grid">
             {similar.map(t => <TrackCard key={t.id} track={t} onPlay={() => playFrom(similar, t)} active={player.current?.id === t.id} playing={player.playing} />)}
           </div>
         </section>
       )}
 
-      <section>
-        <h2 className="sec-title"><Icon name="trending_up" filled />Сейчас в тренде</h2>
-        <div className="track-list">
-          {trending.map((t, i) => <TrackRow key={t.id} track={t} num={i + 1} onPlay={() => playFrom(trending, t)} active={player.current?.id === t.id} playing={player.playing} />)}
-        </div>
-      </section>
+      {chartRest.length > 0 && (
+        <section>
+          <h2 className="sec-title"><Icon name="trending_up" filled />Сейчас в тренде</h2>
+          <div className="track-list">
+            {chartRest.map((t, i) => (
+              <TrackRow key={t.id} track={t} num={i + 1 + chartOffset}
+                onPlay={() => playFrom(trending, t)} active={player.current?.id === t.id} playing={player.playing} />
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

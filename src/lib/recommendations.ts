@@ -110,6 +110,19 @@ export function rankSimilar(candidates: Track[], history: PlayRecord[], limit = 
     .map(x => x.t);
 }
 
+/** Достаточно ли истории, чтобы персоналка имела смысл (иначе показываем популярный чарт). */
+export function hasTaste(history: PlayRecord[]): boolean {
+  return history.filter(h => h.counted || h.completed).length >= 5;
+}
+
+/** Популярное сейчас: сохраняем порядок чарта API (популярность), исключая недавно сыгранное. */
+export function rankPopular(candidates: Track[], history: PlayRecord[], limit = 12): Track[] {
+  const seen = new Set(history.slice(-20).map(h => h.trackId));
+  const unique = new Map<string, Track>();
+  for (const c of candidates) if (!unique.has(c.id) && !seen.has(c.id)) unique.set(c.id, c);
+  return [...unique.values()].slice(0, limit);
+}
+
 /** Запросы для автоподбора: топ-артист, топ-язык/вайб — чтобы API искал похожее, а не рандом. */
 export function recommendationQueries(history: PlayRecord[], current?: Track): string[] {
   const profile = buildTasteProfile(history);
@@ -121,6 +134,6 @@ export function recommendationQueries(history: PlayRecord[], current?: Track): s
   if (topVibe && topVibe !== 'ru') q.push(topVibe);
   if (profile.ruAffinity > 0.5) q.push('русский хиты');
   if (topVibe === 'lofi') q.push('lofi chill');
-  if (!q.length) q.push('trending hits');
+  // Без истории запросов нет: вызывающий код уходит в популярный чарт, а не в случайный поиск.
   return [...new Set(q)].slice(0, 3);
 }

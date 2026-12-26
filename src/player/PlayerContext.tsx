@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { PlayRecord, Track } from '../lib/types';
-import { resolveStream, searchTracks } from '../lib/musicApi';
-import { recommendationQueries, rankSimilar } from '../lib/recommendations';
+import { getTrending, resolveStream, searchTracks } from '../lib/musicApi';
+import { hasTaste, rankPopular, recommendationQueries, rankSimilar } from '../lib/recommendations';
 import { broadcastState, onIslandCommand, type IslandCommand } from '../lib/islandBus';
 
 export interface PlayerCtx {
@@ -165,13 +165,16 @@ export function PlayerProvider({ children, onPlayRecord, history }: Props) {
       do { nextIndex = Math.floor(Math.random() * st.queue.length); } while (nextIndex === st.index);
     }
     if (nextIndex >= st.queue.length) {
-      // Очередь кончилась — автоподхват умных рекомендаций по вкусу
+      // Очередь кончилась: у слушателя с историей — умные рекомендации по вкусу,
+      // у новичка — продолжение популярного чарта (не случайный поиск).
       const queries = recommendationQueries(historyRef.current, cur || undefined);
-      const found: Track[] = [];
+      const found: Track[] = [...await getTrending(24).catch(() => [] as Track[])];
       for (const q of queries) {
         try { found.push(...await searchTracks(q, 15)); } catch { /* noop */ }
       }
-      const similar = rankSimilar(found, historyRef.current, 12);
+      const similar = hasTaste(historyRef.current)
+        ? rankSimilar(found, historyRef.current, 12)
+        : rankPopular(found, historyRef.current, 12);
       const fresh = similar.filter(t => t.id !== cur?.id);
       if (fresh.length) {
         setQueue(fresh); setIndex(0);
