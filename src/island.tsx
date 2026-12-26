@@ -29,24 +29,28 @@ function IslandApp() {
     document.documentElement.style.background = 'transparent';
   }, []);
 
-  // Десктоп-хост обрезает окно острова регионом ровно по пилюле —
-  // сообщаем ему геометрию .island (CSS px, хост пересчитает в DPI-пиксели).
+  // Десктоп-хост обрезает окно острова регионом ровно по пилюле.
+  // Шлём геометрию КАЖДЫЙ кадр (с дедупом по строке): hover-анимация меняет
+  // и размер, и border-radius (999px -> 30px), ResizeObserver радиус не видит —
+  // регион отставал от пилюли и углы выглядели прямоугольными.
   useEffect(() => {
     const cmd = (window as any).desktop_cmd;
     if (typeof cmd !== 'function') return;
-    const el = document.querySelector('.island');
-    if (!el) return;
-    const report = () => {
-      const r = el.getBoundingClientRect();
-      const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
-      const pad = 12; // место под тень пилюли
-      cmd(`region:${r.left - pad},${r.top - pad},${r.width + pad * 2},${r.height + pad * 2},${rad}`);
+    let raf = 0;
+    let last = '';
+    const tick = () => {
+      const el = document.querySelector('.island');
+      if (el) {
+        const r = el.getBoundingClientRect();
+        const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+        const pad = 6; // чуть места под тень пилюли
+        const msg = `region:${r.left - pad},${r.top - pad},${r.width + pad * 2},${r.height + pad * 2},${rad}`;
+        if (msg !== last) { last = msg; cmd(msg); }
+      }
+      raf = requestAnimationFrame(tick);
     };
-    const ro = new ResizeObserver(report);
-    ro.observe(el);
-    report();
-    window.addEventListener('resize', report);
-    return () => { ro.disconnect(); window.removeEventListener('resize', report); };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
   }, [state]);
 
   if (!state) {
