@@ -1,0 +1,658 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PlayerProvider, usePlayer } from './player/PlayerContext';
+import PlayerBar from './components/PlayerBar';
+import IslandView from './components/IslandView';
+import { Avatar, Equalizer, Icon, TagBadge, TrackCover, fmtDurationLabel } from './components/ui';
+import type { Account, DonationRequest, PlayRecord, Stats, TagId, Track } from './lib/types';
+import { emptyStats } from './lib/types';
+import {
+  addDonation, currentAccount, loadDB, logout, pushSearchHistory,
+  recordPlay, registerAccount, resolveDonation, saveDB, setManualTag, type DB,
+} from './lib/store';
+import { allTagsOf, TAG_DEFS, tagDef } from './lib/tags';
+import { getBrowse, getTrending, isMockForced, searchTracks, setMockForced, usingMock } from './lib/musicApi';
+import { rankSimilar, recommendationQueries, isRussianTrack, isVibeTrack } from './lib/recommendations';
+import { OAUTH_CONFIG, isOAuthConfigured, startOAuth, type Provider } from './lib/auth';
+import type { IslandCommand } from './lib/islandBus';
+
+type View = 'home' | 'search' | 'queue' | 'profile' | 'donate' | 'settings';
+type Theme = 'amoled' | 'dark' | 'light' | 'dynamic';
+
+const DONATE_URL = 'https://donatty.com/hopify';
+const SEEDS: Record<string, { primary: string; container: string; onPrimary: string }> = {
+  'Зелёный (Hopify)': { primary: '#4ade80', container: '#14532d', onPrimary: '#052e16' },
+  'Фиолетовый': { primary: '#c4b5fd', container: '#4c1d95', onPrimary: '#2e1065' },
+  'Синий': { primary: '#93c5fd', container: '#1e3a8a', onPrimary: '#172554' },
+  'Оранжевый': { primary: '#fdba74', container: '#7c2d12', onPrimary: '#431407' },
+  'Розовый': { primary: '#f9a8d4', container: '#831843', onPrimary: '#500724' },
+};
+
+function useDBState() {
+  const [db, setDb] = useState<DB>(() => loadDB());
+  const refresh = useCallback(() => setDb(loadDB()), []);
+  return { db, setDb, refresh };
+}
+
+export default function App() {
+  const { db, refresh } = useDBState();
+  const account = currentAccount(db);
+  const stats: Stats = db.statsByAccount[account.id] || emptyStats();
+  const history: PlayRecord[] = db.historyByAccount[account.id] || [];
+
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('hopify:theme') as Theme) || 'amoled');
+  const [seed, setSeed] = useState(() => localStorage.getItem('hopify:seed') || 'Зелёный (Hopify)');
+  const [islandOn, setIslandOn] = useState(() => localStorage.getItem('hopify:island') !== '0');
+  const [wtCheck, setWtCheck] = useState(() => localStorage.getItem('hopify:wt') === '1');
+  const [mock, setMockState] = useState(isMockForced());
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('hopify:theme', theme);
+    const root = document.documentElement.style;
+    if (theme === 'dynamic' && SEEDS[seed]) {
+      root.setProperty('--primary', SEEDS[seed].primary);
+      root.setProperty('--primary-container', SEEDS[seed].container);
+      root.setProperty('--on-primary', SEEDS[seed].onPrimary);
+    } else { root.removeProperty('--primary'); root.removeProperty('--primary-container'); root.removeProperty('--on-primary'); }
+  }, [theme, seed]);
+
+  const onPlayRecord = useCallback((rec: PlayRecord) => {
+    setDbNow(d => {
+      const acc = currentAccount(d);
+      recordPlay(d, acc.id, rec);
+      return d;
+    });
+  }, []);
+
+  // recordPlay пишет в localStorage и мутирует DB — перечитываем снапшот для React
+  function setDbNow(fn: (d: DB) => DB) {
+    const d = loadDB();
+    fn(d);
+    saveDB(d);
+    refresh();
+  }
+  // expose для обработчиков ниже
+  (window as any).__hopifyDb = { setDbNow, refresh };
+
+  return (
+    <PlayerProvider onPlayRecord={onPlayRecord} history={history}>
+      <Shell
+        db={db} account={account} stats={stats} history={history}
+        theme={theme} setTheme={setTheme} seed={seed} setSeed={setSeed}
+        islandOn={islandOn} setIslandOn={v => { setIslandOn(v); localStorage.setItem('hopify:island', v ? '1' : '0'); }}
+        wtCheck={wtCheck} setWtCheck={v => { setWtCheck(v); localStorage.setItem('hopify:wt', v ? '1' : '0'); }}
+        mock={mock} setMock={v => { setMockForced(v); setMockState(v); }}
+        refresh={refresh}
+      />
+    </PlayerProvider>
+  );
+}
+
+interface ShellProps {
+  db: DB; account: Account; stats: Stats; history: PlayRecord[];
+  theme: Theme; setTheme: (t: Theme) => void; seed: string; setSeed: (s: string) => void;
+  islandOn: boolean; setIslandOn: (v: boolean) => void;
+  wtCheck: boolean; setWtCheck: (v: boolean) => void;
+  mock: boolean; setMock: (v: boolean) => void; refresh: () => void;
+}
+
+function Shell(props: ShellProps) {
+  const [view, setView] = useState<View>('home');
+  const [authOpen, setAuthOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const player = usePlayer();
+
+  const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(null), 3200); };
+  (window as any).__hopifyToast = showToast;
+
+  // Пасхалка «Пиво»: если разрешено в настройках и запущен War Thunder (Tauri: tasklist через Rust-команду)
+  useEffect(() => {
+    if (!props.wtCheck) return;
+    const id = setInterval(async () => {
+      let running = false;
+      try {
+        const tauri = (window as any).__TAURI_INTERNALS__;
+        if (tauri) {
+          const { invoke } = await import('@tauri-apps/api/core');
+          running = await invoke<boolean>('check_war_thunder');
+        }
+      } catch { /* в вебе детект недоступен */ }
+      if (running) {
+        const { setDbNow } = (window as any).__hopifyDb;
+        setDbNow((d: DB) => {
+          const acc = currentAccount(d);
+          if (!acc.manualTags.includes('beer')) setManualTag(d, acc.id, 'beer', true);
+          return d;
+        });
+        showToast('War Thunder замечен! Тег «Пиво» выдан 🍺');
+      }
+    }, 30000);
+    return () => clearInterval(id);
+  }, [props.wtCheck]);
+
+  // Горячие клавиши: Space (не в инпуте), Ctrl+←/→
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable;
+      if (e.code === 'Space' && !typing) { e.preventDefault(); player.toggle(); }
+      if (e.ctrlKey && e.key === 'ArrowRight') player.next();
+      if (e.ctrlKey && e.key === 'ArrowLeft') player.prev();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [player]);
+
+  const nav: { id: View; label: string; icon: string }[] = [
+    { id: 'home', label: 'Главная', icon: 'home' },
+    { id: 'search', label: 'Поиск', icon: 'search' },
+    { id: 'queue', label: 'Очередь', icon: 'queue_music' },
+    { id: 'profile', label: 'Профиль', icon: 'account_circle' },
+    { id: 'donate', label: 'Донат', icon: 'volunteer_activism' },
+    { id: 'settings', label: 'Настройки', icon: 'settings' },
+  ];
+
+  const islandCommand = (c: IslandCommand) => {
+    switch (c.type) {
+      case 'toggle': player.toggle(); break;
+      case 'next': player.next(); break;
+      case 'prev': player.prev(); break;
+      case 'repeat': player.toggleRepeat(); break;
+      case 'seek': player.seek(c.value); break;
+      case 'open-main': window.focus(); break;
+    }
+  };
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="logo">
+          <img src="/icons/icon.png" width="42" height="42" alt="Hopify" />
+          <div><div className="logo-name">Hopify</div><div className="logo-sub">Material You плеер</div></div>
+        </div>
+        <nav>
+          {nav.map(n => (
+            <button key={n.id} className={`nav-item ${view === n.id ? 'active' : ''}`} onClick={() => setView(n.id)}>
+              <Icon name={n.icon} filled={view === n.id} />{n.label}
+            </button>
+          ))}
+        </nav>
+        <div className="side-card">
+          <Icon name="volunteer_activism" />
+          <div>Поддержи Hopify<small>donatty.com/hopify</small></div>
+          <button className="chip" onClick={() => setView('donate')}>Открыть</button>
+        </div>
+        <button className="profile-chip" onClick={() => setView('profile')}>
+          <Avatar seed={props.account.avatarSeed} nick={props.account.nick} size={36} />
+          <span className="pc-meta"><b>{props.account.nick}</b><small>{props.account.role === 'owner' ? 'Владелец' : props.account.provider}</small></span>
+          <Icon name="keyboard_arrow_right" />
+        </button>
+      </aside>
+
+      <main className="main">
+        <header className="topbar">
+          <div className="topbar-title">{nav.find(n => n.id === view)?.label}</div>
+          <div className="topbar-actions">
+            {usingMock && <span className="mock-badge" data-tip="API недоступен — включён мок-режим с демо-треками. Лечится в Настройках или переменной VITE_MUSIC_API_BASE."><Icon name="science" size={16} /> мок-API</span>}
+            <button className="icon-btn" title="Dynamic Island" onClick={() => props.setIslandOn(!props.islandOn)}>
+              <Icon name="dock_to_top" filled={props.islandOn} />
+            </button>
+            <button className="tonal-btn" onClick={() => setAuthOpen(true)}>
+              <Icon name={props.account.provider === 'guest' ? 'login' : 'manage_accounts'} size={19} />
+              {props.account.provider === 'guest' ? 'Войти' : props.account.nick}
+            </button>
+          </div>
+        </header>
+
+        {view === 'home' && <HomeView goSearch={() => setView('search')} history={props.history} />}
+        {view === 'search' && <SearchView db={props.db} refresh={props.refresh} />}
+        {view === 'queue' && <QueueView />}
+        {view === 'profile' && <ProfileView {...props} openAuth={() => setAuthOpen(true)} showToast={showToast} />}
+        {view === 'donate' && <DonateView {...props} showToast={showToast} />}
+        {view === 'settings' && <SettingsView {...props} />}
+      </main>
+
+      {props.islandOn && (
+        <div className="island-overlay">
+          <IslandView
+            state={{
+              track: player.current, playing: player.playing, position: Math.floor(player.position),
+              duration: Math.floor(player.duration), repeatOne: player.repeatOne,
+              shuffle: player.shuffle, volume: player.volume,
+            }}
+            onCommand={islandCommand}
+          />
+        </div>
+      )}
+
+      <PlayerBar />
+      {authOpen && <AuthModal close={() => setAuthOpen(false)} refresh={props.refresh} showToast={showToast} />}
+      {toast && <div className="toast"><Icon name="check_circle" filled size={19} />{toast}</div>}
+    </div>
+  );
+}
+
+/* ---------------- Главная ---------------- */
+function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRecord[] }) {
+  const player = usePlayer();
+  const [trending, setTrending] = useState<Track[]>([]);
+  const [similar, setSimilar] = useState<Track[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      setLoading(true);
+      const trend = await getTrending(24).catch(() => []);
+      if (!alive) return;
+      setTrending(trend);
+      // «Похожее на то, что ты слушаешь»: запросы строятся из вкуса, результат ранжируется движком
+      const queries = recommendationQueries(history, player.current || undefined);
+      const pool: Track[] = [...trend];
+      for (const q of queries) { try { pool.push(...await searchTracks(q, 15)); } catch { /* noop */ } }
+      if (alive) setSimilar(rankSimilar(pool, history, 12));
+      setLoading(false);
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const playFrom = (list: Track[], t: Track) => player.playTrack(t, list);
+
+  return (
+    <div className="view fade">
+      <section className="hero">
+        <img src="/icons/icon.png" alt="" />
+        <div>
+          <h1>С возвращением в Hopify</h1>
+          <p>Рекомендации строятся из твоей истории: артисты, язык, вайб и дослушивание. Скипнутые в первые секунды треки теряют вес.</p>
+          <button className="filled-btn" onClick={goSearch}><Icon name="search" size={19} />Найти музыку</button>
+        </div>
+      </section>
+
+      {loading && <div className="loading"><span className="spinner" />Собираем твою подборку…</div>}
+
+      {!loading && similar.length > 0 && (
+        <section>
+          <h2 className="sec-title"><Icon name="auto_awesome" filled />Похожее на то, что ты слушаешь</h2>
+          <div className="track-grid">
+            {similar.map(t => <TrackCard key={t.id} track={t} onPlay={() => playFrom(similar, t)} active={player.current?.id === t.id} playing={player.playing} />)}
+          </div>
+        </section>
+      )}
+
+      <section>
+        <h2 className="sec-title"><Icon name="trending_up" filled />Сейчас в тренде</h2>
+        <div className="track-list">
+          {trending.map((t, i) => <TrackRow key={t.id} track={t} num={i + 1} onPlay={() => playFrom(trending, t)} active={player.current?.id === t.id} playing={player.playing} />)}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function TrackCard({ track, onPlay, active, playing }: { track: Track; onPlay: () => void; active?: boolean; playing?: boolean }) {
+  return (
+    <div className={`track-card ${active ? 'active' : ''}`} onClick={onPlay}>
+      <div className="card-cover"><TrackCover track={track} size={180} />{active && <Equalizer playing={!!playing} />}</div>
+      <div className="card-title">{track.title}</div>
+      <div className="card-artist">{track.artist}</div>
+    </div>
+  );
+}
+
+export function TrackRow({ track, num, onPlay, active, playing, right, onRemove }: {
+  track: Track; num?: number; onPlay: () => void; active?: boolean; playing?: boolean;
+  right?: React.ReactNode; onRemove?: () => void;
+}) {
+  return (
+    <div className={`track-row ${active ? 'active' : ''}`} onDoubleClick={onPlay}>
+      <span className="row-num">{num ?? ''}</span>
+      <button className="row-cover" onClick={onPlay}><TrackCover track={track} size={44} /></button>
+      <div className="row-meta" onClick={onPlay}>
+        <div className="row-title">{track.title} {active && <Equalizer playing={!!playing} />}</div>
+        <div className="row-artist">{track.artist} {track.album ? `· ${track.album}` : ''}</div>
+      </div>
+      <span className="row-lang">{isRussianTrack(track) ? 'RU' : (track.language || '').toUpperCase().slice(0, 2)}</span>
+      <span className="row-dur">{fmtDurationLabel(track)}</span>
+      {right ?? (onRemove && <button className="icon-btn" onClick={onRemove} title="Убрать из очереди"><Icon name="remove" size={19} /></button>)}
+      {!right && !onRemove && <button className="icon-btn" onClick={onPlay} title="Играть"><Icon name={active && playing ? 'pause' : 'play_arrow'} filled /></button>}
+    </div>
+  );
+}
+
+/* ---------------- Поиск ---------------- */
+function SearchView({ db, refresh }: { db: DB; refresh: () => void }) {
+  const player = usePlayer();
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState<Track[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [browse, setBrowse] = useState<Track[]>([]);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { getBrowse(18).then(setBrowse).catch(() => {}); }, []);
+
+  const run = (query: string) => {
+    setQ(query);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(async () => {
+      const queryTrim = query.trim();
+      if (!queryTrim) { setResults([]); return; }
+      setLoading(true);
+      const res = await searchTracks(queryTrim, 30);
+      setResults(res);
+      setLoading(false);
+      const d = loadDB(); pushSearchHistory(d, queryTrim); refresh();
+    }, 450); // дебаунс
+  };
+
+  const list = q.trim() ? results : browse;
+  return (
+    <div className="view fade">
+      <div className="search-box">
+        <Icon name="search" />
+        <input value={q} placeholder="Поиск треков, артистов, альбомов…" onChange={e => run(e.target.value)} autoFocus />
+        {q && <button className="icon-btn" onClick={() => run('')}><Icon name="close" size={19} /></button>}
+      </div>
+      {db.searchHistory.length > 0 && (
+        <div className="chips">
+          <span className="chips-label"><Icon name="history" size={16} />Недавние:</span>
+          {db.searchHistory.map(h => <button key={h} className="chip" onClick={() => run(h)}>{h}</button>)}
+        </div>
+      )}
+      {loading && <div className="loading"><span className="spinner" />Ищем…</div>}
+      <h2 className="sec-title">{q.trim() ? `Результаты: «${q}»` : 'Может понравиться'}</h2>
+      <div className="track-list">
+        {list.map((t, i) => <TrackRow key={t.id} track={t} num={i + 1} onPlay={() => player.playTrack(t, list)} active={player.current?.id === t.id} playing={player.playing} />)}
+        {!loading && list.length === 0 && <div className="empty">Ничего не нашлось. Попробуй другой запрос.</div>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Очередь ---------------- */
+function QueueView() {
+  const player = usePlayer();
+  const [, force] = useState(0);
+  return (
+    <div className="view fade">
+      <h2 className="sec-title"><Icon name="queue_music" filled />Очередь воспроизведения ({player.queue.length})</h2>
+      {player.queue.length === 0 && <div className="empty">Очередь пуста — включи трек из поиска или главной.</div>}
+      <div className="track-list">
+        {player.queue.map((t, i) => (
+          <TrackRow key={`${t.id}-${i}`} track={t} num={i + 1}
+            active={player.current?.id === t.id} playing={player.playing}
+            onPlay={() => player.playQueueAt(i)}
+            onRemove={() => { player.removeFromQueue(t.id); force(x => x + 1); }}
+          />
+        ))}
+      </div>
+      <p className="hint-text"><Icon name="info" size={16} />Когда очередь закончится, Hopify сам подберёт следующее похожее по вкусу. Prev идёт назад по истории прослушанного.</p>
+    </div>
+  );
+}
+
+/* ---------------- Профиль ---------------- */
+function ProfileView(props: ShellProps & { openAuth: () => void; showToast: (m: string) => void }) {
+  const { account, stats, history, db } = props;
+  const tags = allTagsOf(account, stats);
+  const isOwner = account.role === 'owner';
+  const pending = db.donations.filter(d => d.status === 'pending');
+
+  const ownerToggle = (targetId: string, tag: TagId, on: boolean) => {
+    const { setDbNow } = (window as any).__hopifyDb;
+    setDbNow((d: DB) => { setManualTag(d, targetId, tag, on); return d; });
+    props.showToast(on ? `Тег «${tagDef(tag).label}» выдан` : `Тег «${tagDef(tag).label}» снят`);
+  };
+
+  return (
+    <div className="view fade">
+      <section className="profile-head">
+        <Avatar seed={account.avatarSeed} nick={account.nick} size={96} />
+        <div>
+          <h1>{account.nick} {isOwner && <span className="owner-crown" data-tip={tagDef('owner').hint}><Icon name="crown" filled size={24} />Владелец</span>}</h1>
+          <p className="muted">{account.email || 'Гостевой профиль'} · {account.provider} · с {new Date(account.createdAt).toLocaleDateString('ru-RU')}</p>
+          <div className="tags-row">
+            {tags.length ? tags.map(id => <TagBadge key={id} id={id} />) : <span className="muted">Тегов пока нет — слушай музыку, и они появятся сами.</span>}
+          </div>
+        </div>
+        <div className="profile-actions">
+          {account.provider === 'guest'
+            ? <button className="filled-btn" onClick={props.openAuth}><Icon name="login" size={19} />Войти / зарегистрироваться</button>
+            : <button className="tonal-btn" onClick={() => { const d = loadDB(); logout(d); props.refresh(); props.showToast('Вы вышли из аккаунта'); }}><Icon name="logout" size={19} />Выйти</button>}
+        </div>
+      </section>
+
+      <section className="stat-grid">
+        <StatCard icon="library_music" value={stats.listened} label="Всего прослушано" sub="засчитано от 30 секунд" />
+        <StatCard icon="flag" value={stats.russian} label="Треков из РФ" sub="цель тега «Русский»: 50" />
+        <StatCard icon="water_waves" value={stats.vibe} label="Вайб-треков" sub="цель тега «Вайб»: 50" />
+        <StatCard icon="volunteer_activism" value={`${stats.donorTotal} ₽`} label="Донатов подтверждено" sub="Спасибо! от 10 ₽ · Донатер от 100 ₽" />
+        <StatCard icon="history" value={history.length} label="Записей в истории" sub={`лучшая серия без скипов: ${stats.bestStreak}`} />
+        <StatCard icon="repeat_one" value={Object.values(stats.perTrack).sort((a, b) => b - a)[0] || 0} label="Макс. повторов трека" sub="для «Однолюба» нужно 30" />
+      </section>
+
+      <section className="card">
+        <h3><Icon name="military_tech" /> Все теги Hopify</h3>
+        <p className="muted">Наведи курсор на тег — увидишь условие выдачи.</p>
+        <div className="tags-row big">
+          {TAG_DEFS.map(d => <TagBadge key={d.id} id={d.id} />)}
+        </div>
+      </section>
+
+      {isOwner && (
+        <section className="card owner-panel">
+          <h3><Icon name="crown" filled />Панель владельца</h3>
+          <p className="muted">Ручная выдача тегов и подтверждение донатов. Первый зарегистрированный аккаунт получает роль owner автоматически.</p>
+          {db.accounts.map(acc => (
+            <div key={acc.id} className="owner-row">
+              <Avatar seed={acc.avatarSeed} nick={acc.nick} size={34} />
+              <b>{acc.nick}</b><span className="muted">{acc.role}</span>
+              <label className="switch"><input type="checkbox" checked={acc.manualTags.includes('beer')} onChange={e => ownerToggle(acc.id, 'beer', e.target.checked)} />Пиво</label>
+              <label className="switch"><input type="checkbox" checked={acc.manualTags.includes('rich')} onChange={e => ownerToggle(acc.id, 'rich', e.target.checked)} />Богатый</label>
+            </div>
+          ))}
+          <h4>Заявки на подтверждение донатов</h4>
+          {pending.length === 0 && <p className="muted">Ожидающих заявок нет.</p>}
+          {pending.map(d => (
+            <div key={d.id} className="owner-row">
+              <b>{d.nick}</b><span>{d.amount} ₽</span><span className="muted">{d.comment || '— компонент'}</span>
+              <button className="filled-btn small" onClick={() => { const { setDbNow } = (window as any).__hopifyDb; setDbNow((x: DB) => { resolveDonation(x, d.id, true); return x; }); props.showToast(`Донат ${d.amount} ₽ подтверждён — теги начислены`); }}>Подтвердить</button>
+              <button className="text-btn" onClick={() => { const { setDbNow } = (window as any).__hopifyDb; setDbNow((x: DB) => { resolveDonation(x, d.id, false); return x; }); }}>Отклонить</button>
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function StatCard({ icon, value, label, sub }: { icon: string; value: React.ReactNode; label: string; sub?: string }) {
+  return (
+    <div className="stat-card"><div className="stat-icon"><Icon name={icon} filled /></div>
+      <div className="stat-value">{value}</div><div className="stat-label">{label}</div>{sub && <div className="stat-sub">{sub}</div>}</div>
+  );
+}
+
+/* ---------------- Донат ---------------- */
+function DonateView(props: ShellProps & { showToast: (m: string) => void }) {
+  const [amount, setAmount] = useState(100);
+  const [comment, setComment] = useState('');
+  const mine = props.db.donations.filter(d => d.accountId === props.account.id);
+
+  const presets = [10, 50, 100, 250, 500];
+  const submit = () => {
+    const req: DonationRequest = {
+      id: `don-${Date.now()}`, accountId: props.account.id, nick: props.account.nick,
+      amount: Math.max(1, Math.round(amount)), comment: comment.trim(),
+      status: 'pending', createdAt: Date.now(),
+    };
+    const { setDbNow } = (window as any).__hopifyDb;
+    setDbNow((d: DB) => { addDonation(d, req); return d; });
+    props.showToast('Заявка отправлена владельцу на подтверждение');
+    setComment('');
+  };
+
+  return (
+    <div className="view fade">
+      <section className="hero donate-hero">
+        <div className="donate-emoji"><Icon name="volunteer_activism" size={54} filled /></div>
+        <div>
+          <h1>Поддержи Hopify</h1>
+          <p>Донаты помогают оплачивать серверы и развивать плеер. После перевода заполни форму ниже — владелец подтвердит, и теги донатера придут автоматически.</p>
+          <a className="filled-btn big-link" href={DONATE_URL} target="_blank" rel="noreferrer">
+            <Icon name="open_in_new" size={19} />Открыть donatty.com/hopify
+          </a>
+        </div>
+      </section>
+
+      <div className="donate-tiers">
+        <div className="tier" data-tip="Выдан за донат в размере 10+ рублей"><TagBadge id="thanks" /><p>от 10 ₽</p></div>
+        <div className="tier" data-tip="Выдан за донат в размере 100+ рублей"><TagBadge id="donater" /><p>от 100 ₽</p></div>
+        <div className="tier" data-tip="Лично от владельца: тигр лев, спасибо!"><TagBadge id="rich" /><p>выдаёт владелец лично</p></div>
+      </div>
+
+      <section className="card narrow">
+        <h3>Проверка доната</h3>
+        <p className="muted">Переведи сумму на donatty, затем оставь заявку. Автовебхук при подключении Donatty заменит ручное подтверждение — см. README, раздел «Донаты».</p>
+        <label className="field">Сумма, ₽
+          <div className="chips">{presets.map(v => <button key={v} className={`chip ${amount === v ? 'sel' : ''}`} onClick={() => setAmount(v)}>{v} ₽</button>)}</div>
+          <input type="number" min={1} value={amount} onChange={e => setAmount(Number(e.target.value))} />
+        </label>
+        <label className="field">Комментарий / ник платежа
+          <input value={comment} placeholder="Например: перевёл с карты •• 1234" onChange={e => setComment(e.target.value)} />
+        </label>
+        <button className="filled-btn" onClick={submit} disabled={!amount || amount < 1}><Icon name="send" size={19} />Отправить заявку</button>
+      </section>
+
+      {mine.length > 0 && (
+        <section className="card narrow">
+          <h3>Мои заявки</h3>
+          {mine.map(d => (
+            <div key={d.id} className="owner-row"><b>{d.amount} ₽</b><span className="muted">{new Date(d.createdAt).toLocaleString('ru-RU')}</span>
+              <span className={`status ${d.status}`}>{d.status === 'pending' ? 'Ожидает подтверждения' : d.status === 'approved' ? 'Подтверждено' : 'Отклонено'}</span></div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Настройки ---------------- */
+function SettingsView(props: ShellProps) {
+  const themes: { id: Theme; label: string; desc: string; icon: string }[] = [
+    { id: 'amoled', label: 'AMOLED', desc: 'Чистый чёрный, по умолчанию', icon: 'dark_mode' },
+    { id: 'dark', label: 'Тёмная M3', desc: 'Классическая Material You тьма', icon: 'nights_stay' },
+    { id: 'light', label: 'Светлая', desc: 'Светлая Material You', icon: 'light_mode' },
+    { id: 'dynamic', label: 'Динамическая', desc: 'Цвет задаётся seed-оттенком ниже', icon: 'palette' },
+  ];
+  return (
+    <div className="view fade">
+      <section className="card">
+        <h3><Icon name="palette" />Тема оформления</h3>
+        <div className="theme-grid">
+          {themes.map(t => (
+            <button key={t.id} className={`theme-opt ${props.theme === t.id ? 'sel' : ''}`} onClick={() => props.setTheme(t.id)}>
+              <Icon name={t.icon} filled size={28} /><b>{t.label}</b><small>{t.desc}</small>
+            </button>
+          ))}
+        </div>
+        {props.theme === 'dynamic' && (
+          <div className="chips" style={{ marginTop: 14 }}>
+            {Object.keys(SEEDS).map(s => <button key={s} className={`chip ${props.seed === s ? 'sel' : ''}`} onClick={() => { props.setSeed(s); localStorage.setItem('hopify:seed', s); }}>{s}</button>)}
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h3><Icon name="dock_to_top" />Dynamic Island</h3>
+        <label className="switch big"><input type="checkbox" checked={props.islandOn} onChange={e => props.setIslandOn(e.target.checked)} />Показывать плавающий остров поверх приложения</label>
+        <p className="muted">В десктопной сборке (Tauri) это отдельное прозрачное always-on-top окно по центру верхнего края монитора — island.html. В вебе нажми на остров или нажми сюда, чтобы раскрыть.</p>
+      </section>
+
+      <section className="card">
+        <h3><Icon name="sports_bar" />Пасхалка «Пиво»</h3>
+        <label className="switch big"><input type="checkbox" checked={props.wtCheck} onChange={e => props.setWtCheck(e.target.checked)} />Проверять запущенный War Thunder (только десктоп)</label>
+        <p className="muted">В Tauri-сборке Rust-команда <code>check_war_thunder</code> смотрит список процессов Windows. В браузере детект недоступен — тег можно выдать только вручную владельцем.</p>
+      </section>
+
+      <section className="card">
+        <h3><Icon name="science" />Музыкальный API</h3>
+        <label className="switch big"><input type="checkbox" checked={props.mock} onChange={e => props.setMock(e.target.checked)} />Принудительный мок-режим (демо-треки)</label>
+        <p className="muted">Источник: zade-music-api-dun.vercel.app (search / trending / browse). Если API недоступен или поменял схему — клиент сам уходит в мок и показывает бейдж «мок-API» в шапке. Базовый URL меняется в .env: VITE_MUSIC_API_BASE.</p>
+      </section>
+
+      <section className="card">
+        <h3><Icon name="keyboard" />Горячие клавиши</h3>
+        <ul className="keys">
+          <li><kbd>Space</kbd> — play / pause</li>
+          <li><kbd>Ctrl</kbd>+<kbd>→</kbd> / <kbd>Ctrl</kbd>+<kbd>←</kbd> — следующий / предыдущий</li>
+          <li>Системные медиа-клавиши (через Media Session API)</li>
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+/* ---------------- Авторизация ---------------- */
+function AuthModal({ close, refresh, showToast }: { close: () => void; refresh: () => void; showToast: (m: string) => void }) {
+  const [nick, setNick] = useState('');
+  const [pending, setPending] = useState<Provider | null>(null);
+
+  const loginLocal = (provider: Provider | 'local') => {
+    const name = nick.trim() || (provider === 'local' ? 'Hopify User' : `${OAUTH_CONFIG[provider as Provider].name} User`);
+    const { setDbNow } = (window as any).__hopifyDb;
+    let isOwner = false;
+    setDbNow((d: DB) => {
+      isOwner = d.accounts.length === 0;
+      registerAccount(d, name, provider, provider === 'local' ? undefined : `${provider}@hopify.app`);
+      return d;
+    });
+    refresh(); close();
+    showToast(isOwner ? 'Добро пожаловать, Владелец! 👑 Первый аккаунт получает бейдж «Владелец»' : `Аккаунт «${name}» создан`);
+  };
+
+  const oauth = (p: Provider) => {
+    if (isOAuthConfigured(p)) { startOAuth(p); return; }
+    // Ключей пока нет — честный демо-вход «как через провайдера», помечен в UI
+    setPending(p);
+  };
+
+  return (
+    <div className="modal-bg" onClick={close}>
+      <div className="modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-head"><img src="/icons/icon.png" width="40" height="40" alt="" />
+          <div><h2>Вход в Hopify</h2><p className="muted">Первый зарегистрированный аккаунт становится владельцем 👑</p></div>
+          <button className="icon-btn" onClick={close}><Icon name="close" /></button>
+        </div>
+
+        <label className="field">Ник (для демо-входа без OAuth-ключей)
+          <input value={nick} placeholder="Например, hop_fan" onChange={e => setNick(e.target.value)} />
+        </label>
+
+        <div className="oauth-list">
+          {(['google', 'yandex', 'vk'] as Provider[]).map(p => (
+            <button key={p} className="oauth-btn" onClick={() => oauth(p)}>
+              <span className="oauth-dot" style={{ background: OAUTH_CONFIG[p].color }}>{OAUTH_CONFIG[p].name[0]}</span>
+              Продолжить с {OAUTH_CONFIG[p].name}
+              {!isOAuthConfigured(p) && <small>нет ключа в .env — демо-режим</small>}
+            </button>
+          ))}
+        </div>
+
+        {pending && (
+          <div className="oauth-note">
+            <Icon name="info" size={18} />
+            <span>OAuth-ключ для <b>{OAUTH_CONFIG[pending].name}</b> не задан (см. .env.example). Сейчас выполнится локальный демо-вход — данные сохранятся на этом устройстве, первый аккаунт станет владельцем.</span>
+            <button className="filled-btn small" onClick={() => loginLocal(pending)}>Войти локально</button>
+          </div>
+        )}
+
+        <button className="tonal-btn wide" onClick={() => loginLocal('local')}>
+          <Icon name="person" size={19} />Создать локальный профиль
+        </button>
+        <p className="muted small-note">Подключение настоящих Google / Яндекс / VK: ключи в .env (VITE_GOOGLE_CLIENT_ID и т.д.), client_secret — только на бэкенде. Подробно — в README.</p>
+      </div>
+    </div>
+  );
+}
