@@ -11,17 +11,21 @@
 
 ## Скриншоты
 
-| Главная | Профиль и теги |
+| Стартовый экран выбора режима | Главная |
 |---|---|
-| ![Главная](screenshots/01-home.png) | ![Профиль](screenshots/02-profile.png) |
+| ![Вход](screenshots/00-entry.png) | ![Главная](screenshots/01-home.png) |
 
-| Поиск | Донат |
+| Профиль и теги | Поиск |
 |---|---|
-| ![Поиск](screenshots/03-search.png) | ![Донат](screenshots/04-donate.png) |
+| ![Профиль](screenshots/02-profile.png) | ![Поиск](screenshots/03-search.png) |
 
-| Настройки | Играет трек + Dynamic Island |
+| Донат | Настройки |
 |---|---|
-| ![Настройки](screenshots/05-settings.png) | ![Island](screenshots/06-playing-island.png) |
+| ![Донат](screenshots/04-donate.png) | ![Настройки](screenshots/05-settings.png) |
+
+| Играет трек + Dynamic Island | |
+|---|---|
+| ![Island](screenshots/06-playing-island.png) | |
 
 Переснять: `npm run dev` + `node scripts/screenshot.mjs` (headless Chromium из npm-пакета `@sparticuz/chromium`).
 
@@ -35,17 +39,6 @@ npm run dev              # http://localhost:5173
 
 Открой `/island.html` — это Dynamic Island как отдельная страница (в Tauri — прозрачное always-on-top окно).
 
-## Тесты
-
-```bash
-npm test   # vitest, 20 тестов
-```
-
-- `tests/recommendations.test.ts` — классификаторы RU/вайб, профиль вкуса (дослушанный vs скипнутый), ранжирование похожего.
-- `tests/tags.test.ts` — пороги автовыдачи тегов (100/500/5000, Русский, Вайб, Марафонец, Однолюб, донатерские 10/100 ₽).
-- `tests/store.test.ts` — первый аккаунт = owner, учёт прослушиваний и скипов, «Археолог», подтверждение донатов, ручные теги.
-- `tests/musicApi.test.ts` — парсинг реальной схемы Zade API (`duration "4:28"` → 268), мок-fallback.
-
 ## Что внутри
 
 | Модуль | Файл | Что делает |
@@ -53,7 +46,7 @@ npm test   # vitest, 20 тестов
 | Музыкальный API | `src/lib/musicApi.ts` | Клиент `zade-music-api-dun.vercel.app`: search / trending / browse / song / lyrics. Нормализация схемы, таймауты, **мок-fallback** при недоступности. |
 | Аудиодвижок | `src/player/PlayerContext.tsx` | HTMLAudio: очередь, **история назад для Prev**, Repeat One, Shuffle, seek, громкость, автоподхват рекомендаций, Media Session (медиа-клавиши), горячие клавиши. |
 | Рекомендации | `src/lib/recommendations.ts` | Профиль вкуса из истории: артисты, язык/регион, вайб (lofi/ambient/acoustic/night/sad + кириллица → RU), длительность, дослушивание. Скип в первые 15 сек **понижает вес**. |
-| Профили | `src/lib/store.ts` | Локальные профили на устройстве (без OAuth — так проще и приватнее): создал профиль — он твой. **Первый профиль = владелец** с бейджем «Владелец». Переключение между профилями — в модалке профиля. |
+| Профили | `src/lib/store.ts` | При первом входе — стартовый экран выбора режима: **гость** или **зарегистрироваться/войти**. Профили локальные (без OAuth): создал профиль — он твой, **первый = владелец** 👑. Выбор запоминается; выход из профиля возвращает к стартовому экрану. |
 | Бэкенд | `src/lib/backend.ts` | Опциональная синхронизация между устройствами через Supabase REST (`VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY`). Без ключей всё локально. |
 | Теги | `src/lib/tags.ts` | Все теги со спецификации + tooltip у каждого. Автоподсчёт по счётчикам, ручная выдача владельцем. |
 | Донаты | вкладка «Донат» | Ссылка `https://donatty.com/hopify`, форма проверки → заявка владельцу → автоначисление тегов по сумме. |
@@ -97,7 +90,6 @@ scripts/exe/server.ts           — сервер для костыльного H
 scripts/make-single.mjs         — однофайловая сборка для .exe
 scripts/build-exe.sh            — пересборка Hopify.exe одной командой
 scripts/screenshot.mjs          — скриншоты выше
-tests/                          — vitest
 screenshots/                    — картинки из этого README
 ```
 
@@ -105,5 +97,4 @@ screenshots/                    — картинки из этого README
 
 ```bash
 npm run build   # tsc + vite → dist/
-npm test        # тесты
 ```

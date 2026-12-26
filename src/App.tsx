@@ -98,6 +98,17 @@ interface ShellProps {
 function Shell(props: ShellProps) {
   const [view, setView] = useState<View>('home');
   const [authOpen, setAuthOpen] = useState(false);
+  // Стартовый экран выбора режима: показывается при первом входе и после выхода из профиля.
+  // Выбор запоминается в localStorage 'hopify:entered' ('guest' или id профиля).
+  const [gateDismissed, setGateDismissed] = useState(false);
+  const gateOpen = !localStorage.getItem('hopify:entered') && !gateDismissed;
+  const chooseGuest = () => { localStorage.setItem('hopify:entered', 'guest'); setGateDismissed(true); };
+  const profileChosen = (id: string) => { localStorage.setItem('hopify:entered', id); setGateDismissed(true); };
+  useEffect(() => {
+    const onLogout = () => setGateDismissed(false);
+    window.addEventListener('hopify:logged-out', onLogout);
+    return () => window.removeEventListener('hopify:logged-out', onLogout);
+  }, []);
   const [toast, setToast] = useState<string | null>(null);
   const player = usePlayer();
 
@@ -225,7 +236,14 @@ function Shell(props: ShellProps) {
       )}
 
       <PlayerBar />
-      {authOpen && <AuthModal close={() => setAuthOpen(false)} refresh={props.refresh} showToast={showToast} />}
+      {authOpen && <AuthModal close={() => setAuthOpen(false)} refresh={props.refresh} showToast={showToast} onChosen={profileChosen} />}
+      {gateOpen && (
+        <EntryGate
+          hasAccounts={props.db.accounts.length > 0}
+          onGuest={chooseGuest}
+          onRegister={() => setAuthOpen(true)}
+        />
+      )}
       {toast && <div className="toast"><Icon name="check_circle" filled size={19} />{toast}</div>}
     </div>
   );
@@ -418,7 +436,7 @@ function ProfileView(props: ShellProps & { openAuth: () => void; showToast: (m: 
         <div className="profile-actions">
           {account.provider === 'guest'
             ? <button className="filled-btn" onClick={props.openAuth}><Icon name="login" size={19} />Войти / зарегистрироваться</button>
-            : <button className="tonal-btn" onClick={() => { const d = loadDB(); logout(d); props.refresh(); props.showToast('Вы вышли из аккаунта'); }}><Icon name="logout" size={19} />Выйти</button>}
+            : <button className="tonal-btn" onClick={() => { const d = loadDB(); logout(d); localStorage.removeItem('hopify:entered'); props.refresh(); window.dispatchEvent(new CustomEvent('hopify:logged-out')); props.showToast('Вы вышли из аккаунта'); }}><Icon name="logout" size={19} />Выйти</button>}
         </div>
       </section>
 
@@ -597,7 +615,7 @@ function SettingsView(props: ShellProps) {
    Аккаунты Hopify хранятся на этом устройстве: создал профиль — он твой.
    Первый созданный профиль автоматически получает роль owner и бейдж «Владелец».
    Синхронизация между устройствами — опционально через Supabase (backend.ts). */
-function AuthModal({ close, refresh, showToast }: { close: () => void; refresh: () => void; showToast: (m: string) => void }) {
+function AuthModal({ close, refresh, showToast, onChosen }: { close: () => void; refresh: () => void; showToast: (m: string) => void; onChosen?: (id: string) => void }) {
   const [nick, setNick] = useState('');
   const db = loadDB();
   const { setDbNow } = (window as any).__hopifyDb;
@@ -605,17 +623,20 @@ function AuthModal({ close, refresh, showToast }: { close: () => void; refresh: 
   const create = () => {
     const name = nick.trim() || 'Hopify User';
     let isOwner = false;
+    let newId = '';
     setDbNow((d: DB) => {
       isOwner = d.accounts.length === 0;
-      registerAccount(d, name, 'local');
+      newId = registerAccount(d, name, 'local').id;
       return d;
     });
+    if (newId) onChosen?.(newId);
     refresh(); close();
     showToast(isOwner ? 'Добро пожаловать, Владелец! 👑 Первый аккаунт получает бейдж «Владелец»' : `Профиль «${name}» создан`);
   };
 
   const switchTo = (id: string, name: string) => {
     setDbNow((d: DB) => { d.sessionId = id; saveDB(d); return d; });
+    onChosen?.(id);
     refresh(); close();
     showToast(`Активный профиль: ${name}`);
   };
@@ -649,6 +670,34 @@ function AuthModal({ close, refresh, showToast }: { close: () => void; refresh: 
           </>
         )}
         <p className="muted small-note">Профиль, история и статистика хранятся локально (localStorage). Если позже захочешь синхронизацию между устройствами — подключается Supabase в src/lib/backend.ts, интерфейс аккаунтов от этого не меняется.</p>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Стартовый экран: выбор режима ---------------- */
+function EntryGate({ hasAccounts, onGuest, onRegister }: {
+  hasAccounts: boolean; onGuest: () => void; onRegister: () => void;
+}) {
+  return (
+    <div className="entry-gate">
+      <div className="entry-card">
+        <img src="/icons/icon.png" width="104" height="104" alt="Hopify" />
+        <h1>Hopify</h1>
+        <p>Музыкальный плеер в стиле Material 3.<br />Как начнём?</p>
+        <div className="mode-grid">
+          <button className="mode-card" onClick={onGuest}>
+            <span className="mode-icon"><Icon name="person_outline" size={28} /></span>
+            <b>Режим гостя</b>
+            <small>Слушать сразу, без профиля. История и статистика хранятся отдельно, на этом устройстве.</small>
+          </button>
+          <button className="mode-card" onClick={onRegister}>
+            <span className="mode-icon"><Icon name="account_circle" filled size={28} /></span>
+            <b>{hasAccounts ? 'Войти / зарегистрироваться' : 'Зарегистрироваться'}</b>
+            <small>Создать локальный профиль или войти в существующий. Первый профиль получает бейдж «Владелец» 👑, историю и теги.</small>
+          </button>
+        </div>
+        <div className="entry-note">Выбор запомнится на этом устройстве. Из профиля можно выйти в любой момент — и вернуться к этому экрану.</div>
       </div>
     </div>
   );

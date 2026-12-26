@@ -55,8 +55,15 @@ await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
 page.on('console', m => { if (m.type() === 'error') console.log('[page]', m.text().slice(0, 160)); });
 
 await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+// стартовый экран выбора режима (до всякого сида — как у нового пользователя)
+await page.evaluate(() => localStorage.clear());
+await page.reload({ waitUntil: 'domcontentloaded' });
+await sleep(1600);
+await page.screenshot({ path: `${OUT}/00-entry.png` });
+console.log('00-entry done');
 await page.evaluate((seed) => {
   localStorage.setItem('hopify:mock', '1');
+  localStorage.setItem('hopify:entered', 'u-demo');
   localStorage.setItem('hopify:db:v1', JSON.stringify(seed));
   localStorage.setItem('hopify:theme', 'amoled');
 }, dbSeed);
