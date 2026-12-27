@@ -28,9 +28,20 @@ export interface UpdateState {
   error: string | null;
 }
 
-export const MANIFEST_URL =
-  (import.meta.env.VITE_UPDATE_MANIFEST_URL as string | undefined)?.replace(/\/$/, '') ||
-  'https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/update-server/latest.json';
+const CUSTOM_MANIFEST_URL = (import.meta.env.VITE_UPDATE_MANIFEST_URL as string | undefined)?.replace(/\/$/, '');
+
+/**
+ * Адреса манифеста по приоритету. Pages — на вырост (если включён в репозитории,
+ * он подхватится сам), raw-ветка — текущий рабочий, GitHub API с Accept: raw — запасной.
+ */
+export const MANIFEST_URLS: string[] = [
+  ...(CUSTOM_MANIFEST_URL ? [CUSTOM_MANIFEST_URL] : []),
+  'https://scovildev.github.io/Hopify/update-server/latest.json',
+  'https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/update-server/latest.json',
+  'https://api.github.com/repos/ScovilDev/Hopify/contents/update-server/latest.json?ref=arena/2944875f-hopify',
+];
+
+export const MANIFEST_URL = MANIFEST_URLS[0];
 
 export const CHECK_INTERVAL_MS = 20_000;
 
@@ -50,17 +61,39 @@ export function subscribeUpdates(fn: () => void): () => void {
   return () => { listeners.delete(fn); };
 }
 
+let checkingSince = 0;
+
+async function fetchManifest(): Promise<UpdateManifest> {
+  let lastErr: unknown;
+  for (const base of MANIFEST_URLS) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 8000); // таймаут: проверка не может висеть вечно
+      const sep = base.includes('?') ? '&' : '?';
+      const res = await fetch(`${base}${sep}t=${Date.now()}`, {
+        cache: 'no-store',
+        signal: ctrl.signal,
+        headers: base.includes('api.github.com') ? { Accept: 'application/vnd.github.raw+json' } : undefined,
+      });
+      clearTimeout(t);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const manifest = (await res.json()) as UpdateManifest;
+      if (!manifest || typeof manifest.version !== 'string' || !manifest.downloads) {
+        throw new Error('битый манифест обновлений');
+      }
+      return manifest;
+    } catch (e) { lastErr = e; /* пробуем следующий адрес */ }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('все адреса сервера обновлений недоступны');
+}
+
 export async function checkForUpdates(manual = false): Promise<UpdateState> {
-  if (state.status === 'checking') return state;
+  // Не даём проверке зависнуть навсегда: если 'checking' висит >15с — начинаем заново.
+  if (state.status === 'checking' && Date.now() - checkingSince < 15_000) return state;
+  checkingSince = Date.now();
   setState({ status: 'checking', error: null });
   try {
-    const url = `${MANIFEST_URL}?t=${Date.now()}`;
-    const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const manifest = (await res.json()) as UpdateManifest;
-    if (!manifest || typeof manifest.version !== 'string' || !manifest.downloads) {
-      throw new Error('битый манифест обновлений');
-    }
+    const manifest = await fetchManifest();
     const available = compareVersions(manifest.version, APP_VERSION) > 0;
     setState({
       status: available ? 'available' : 'latest',
