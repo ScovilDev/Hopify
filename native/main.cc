@@ -824,9 +824,33 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   webview_t w = webview_create(0, nullptr);
   if (!w) { die("WebView2 недоступен.\nНужен Microsoft Edge WebView2 Runtime (на Windows 11 он уже установлен)."); return 1; }
   webview_set_title(w, "Hopify");
-  webview_set_size(w, 1280, 820, WEBVIEW_HINT_NONE);
   HWND hwnd = static_cast<HWND>(webview_get_window(w));
   if (hwnd) { makeFrameless(hwnd); setWindowIcons(hwnd); }
+  { // Стартовый размер окна: дизайн рассчитан на 1280x820 CSS-пикселей. На экранах с DPI-масштабом
+    // 125-150% голые 1280 ФИЗИЧЕСКИХ пикселей давали окно уже дизайна — интерфейс справа уезжал за край.
+    // Поэтому умножаем на масштаб монитора и дополнительно не выходим за рабочую область.
+    HMONITOR mon = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    double scale = 1.0;
+    HDC dc = GetDC(nullptr);
+    if (dc) {
+      int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+      if (dpi > 0) scale = dpi / 96.0;
+      ReleaseDC(nullptr, dc);
+    }
+    int wantW = (int)(1280 * scale), wantH = (int)(820 * scale);
+    int wx = 0, wy = 0, ww = wantW, wh = wantH;
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+      RECT work = mi.rcWork;
+      ww = wantW < (work.right - work.left) ? wantW : (work.right - work.left);
+      wh = wantH < (work.bottom - work.top) ? wantH : (work.bottom - work.top);
+      wx = work.left + ((work.right - work.left) - ww) / 2;
+      wy = work.top + ((work.bottom - work.top) - wh) / 2;
+    }
+    webview_set_size(w, ww, wh, WEBVIEW_HINT_NONE);
+    if (hwnd) SetWindowPos(hwnd, nullptr, wx, wy, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
+  }
 
   webview_bind(w, "desktop_cmd", onDesktopCmd, w);
   webview_bind(w, "discord_presence", onDiscordPresence, w);
