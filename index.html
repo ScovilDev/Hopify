@@ -6,10 +6,184 @@
     <link rel="icon" type="image/png" href="/icons/icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#000000" />
-    <title>Hopify — музыкальный плеер</title>
+    <meta name="description" content="Hopify — настольный музыкальный плеер для Windows в стиле Material 3: Dynamic Island поверх экрана, Discord-присутствие, авто-обновления и снежный маскот." />
+    <title>Hopify — музыкальный плеер для Windows</title>
+    <!--
+      Лендинг страницы проекта (GitHub Pages). В десктопной сборке React заменяет #root собой,
+      поэтому эта разметка видна только на статическом сайте. Все стили с префиксом lp- —
+      чтобы не конфликтовать с интерфейсом приложения.
+    -->
+    <style>
+      .lp, .lp *, .lp *::before, .lp *::after { box-sizing: border-box; }
+      .lp {
+        --lp-bg: #04060a; --lp-panel: rgba(255,255,255,.045); --lp-line: rgba(255,255,255,.10);
+        --lp-text: #eef4ff; --lp-dim: #9fb3c8; --lp-accent: #3ddc97; --lp-accent2: #2dd4bf;
+        position: relative; min-height: 100vh; overflow: hidden; isolation: isolate;
+        background:
+          radial-gradient(900px 520px at 78% -8%, rgba(45,212,191,.20), transparent 62%),
+          radial-gradient(760px 480px at 8% 18%, rgba(52,211,153,.13), transparent 60%),
+          radial-gradient(1000px 700px at 50% 115%, rgba(14,116,144,.16), transparent 65%),
+          var(--lp-bg);
+        color: var(--lp-text); font-family: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .lp a { color: inherit; }
+      .lp-canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+      .lp-wrap { position: relative; z-index: 1; max-width: 1060px; margin: 0 auto; padding: 0 24px; }
+      .lp-head { display: flex; align-items: center; gap: 14px; padding: 22px 0; }
+      .lp-logo { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+        background: linear-gradient(145deg, rgba(61,220,151,.22), rgba(45,212,191,.10)); border: 1px solid var(--lp-line); }
+      .lp-brand { font-size: 21px; font-weight: 800; letter-spacing: .2px; }
+      .lp-nav { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+      .lp-nav a { text-decoration: none; font-weight: 600; font-size: 14.5px; color: var(--lp-dim); padding: 9px 14px; border-radius: 999px; }
+      .lp-nav a:hover { color: var(--lp-text); background: var(--lp-panel); }
+      .lp-nav a.lp-navcta { background: var(--lp-accent); color: #04241a; }
+      .lp-nav a.lp-navcta:hover { background: #63e7ae; }
+      .lp-hero { text-align: center; padding: 54px 0 30px; }
+      .lp-badge { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 800; letter-spacing: 2px;
+        text-transform: uppercase; color: var(--lp-accent); border: 1px solid rgba(61,220,151,.35);
+        background: rgba(61,220,151,.08); padding: 7px 14px; border-radius: 999px; }
+      .lp-badge i { width: 7px; height: 7px; border-radius: 50%; background: var(--lp-accent); animation: lpPulse 1.8s infinite; }
+      @keyframes lpPulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+      .lp-h1 { font-size: clamp(40px, 7vw, 74px); line-height: 1.02; font-weight: 900; letter-spacing: -.5px; margin: 22px 0 16px; }
+      .lp-h1 .lp-grad { background: linear-gradient(92deg, var(--lp-accent), var(--lp-accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .lp-sub { max-width: 640px; margin: 0 auto; font-size: 18px; line-height: 1.55; color: var(--lp-dim); }
+      .lp-cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 30px; }
+      .lp-btn { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 800; font-size: 16px;
+        padding: 15px 26px; border-radius: 999px; transition: transform .16s, box-shadow .16s, background .16s; }
+      .lp-btn:hover { transform: translateY(-2px); }
+      .lp-btn-primary { background: linear-gradient(120deg, var(--lp-accent), var(--lp-accent2)); color: #03251b;
+        box-shadow: 0 12px 34px rgba(52,211,153,.35); }
+      .lp-btn-primary:hover { box-shadow: 0 18px 44px rgba(52,211,153,.5); }
+      .lp-btn-ghost { background: var(--lp-panel); border: 1px solid var(--lp-line); color: var(--lp-text); }
+      .lp-btn-ghost:hover { background: rgba(255,255,255,.09); }
+      .lp-note { margin-top: 14px; font-size: 13.5px; color: var(--lp-dim); }
+      .lp-note a { color: var(--lp-accent); font-weight: 700; }
+      /* мокап Dynamic Island с выглядывающим маскотом */
+      .lp-island-zone { position: relative; margin: 46px auto 0; width: min(430px, 92vw); }
+      .lp-mascot { position: absolute; left: 26px; top: -34px; width: 54px; z-index: 1; animation: lpBob 2.2s ease-in-out infinite; }
+      @keyframes lpBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+      .lp-island { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px;
+        background: rgba(10,12,16,.92); border: 1px solid var(--lp-line); border-radius: 999px; padding: 13px 22px;
+        box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+      .lp-cover { width: 38px; height: 38px; border-radius: 50%; flex: none; display: grid; place-items: center;
+        background: radial-gradient(circle at 35% 30%, rgba(61,220,151,.45), rgba(10,20,16,.9)); border: 1px solid var(--lp-line); }
+      .lp-eq { display: flex; gap: 2.5px; align-items: flex-end; height: 15px; }
+      .lp-eq i { width: 3px; border-radius: 2px; background: var(--lp-accent); animation: lpEq 1s ease-in-out infinite; }
+      .lp-eq i:nth-child(1) { height: 60%; animation-delay: 0s; } .lp-eq i:nth-child(2) { height: 100%; animation-delay: .18s; }
+      .lp-eq i:nth-child(3) { height: 45%; animation-delay: .36s; } .lp-eq i:nth-child(4) { height: 80%; animation-delay: .09s; }
+      @keyframes lpEq { 0%,100% { transform: scaleY(.55); } 50% { transform: scaleY(1); } }
+      .lp-island b { font-size: 16px; } .lp-island span { color: var(--lp-dim); font-size: 13.5px; }
+      .lp-features { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; padding: 56px 0 10px; }
+      .lp-card { background: var(--lp-panel); border: 1px solid var(--lp-line); border-radius: 22px; padding: 22px; backdrop-filter: blur(8px); }
+      .lp-card .lp-ico { font-size: 24px; margin-bottom: 10px; }
+      .lp-card h3 { margin: 0 0 8px; font-size: 17px; }
+      .lp-card p { margin: 0; color: var(--lp-dim); font-size: 14.5px; line-height: 1.55; }
+      .lp-download { padding: 44px 0 70px; }
+      .lp-dl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; margin-top: 20px; }
+      .lp-dl { display: block; text-decoration: none; background: var(--lp-panel); border: 1px solid var(--lp-line);
+        border-radius: 22px; padding: 24px; transition: transform .16s, border-color .16s; }
+      .lp-dl:hover { transform: translateY(-3px); border-color: rgba(61,220,151,.5); }
+      .lp-dl h3 { margin: 0 0 6px; font-size: 18px; }
+      .lp-dl p { margin: 0; color: var(--lp-dim); font-size: 14px; line-height: 1.5; }
+      .lp-dl .lp-dl-cta { display: inline-block; margin-top: 14px; font-weight: 800; color: var(--lp-accent); }
+      .lp-h2 { font-size: clamp(28px, 4.4vw, 40px); font-weight: 900; margin: 0; text-align: center; }
+      .lp-foot { border-top: 1px solid var(--lp-line); padding: 26px 0 34px; display: flex; flex-wrap: wrap; gap: 12px;
+        align-items: center; justify-content: space-between; color: var(--lp-dim); font-size: 13.5px; }
+      .lp-foot a { color: var(--lp-dim); font-weight: 700; text-decoration: none; }
+      .lp-foot a:hover { color: var(--lp-text); }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Лендинг GitHub Pages (в десктопной сборке заменяется приложением) -->
+      <div class="lp">
+        <canvas id="lp-snow" class="lp-canvas" aria-hidden="true"></canvas>
+        <div class="lp-wrap">
+          <header class="lp-head">
+            <div class="lp-logo" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="3" y="9" width="3.4" height="6" rx="1.7" fill="#3ddc97"/><rect x="8.3" y="5" width="3.4" height="14" rx="1.7" fill="#3ddc97"/><rect x="13.6" y="8" width="3.4" height="8" rx="1.7" fill="#2dd4bf"/><rect x="18.9" y="11" width="3" height="4" rx="1.5" fill="#2dd4bf"/></svg>
+            </div>
+            <div class="lp-brand">Hopify</div>
+            <nav class="lp-nav">
+              <a href="#features">Возможности</a>
+              <a href="https://github.com/ScovilDev/Hopify" target="_blank" rel="noopener">GitHub</a>
+              <a class="lp-navcta" href="#download">Скачать</a>
+            </nav>
+          </header>
+
+          <section class="lp-hero">
+            <span class="lp-badge"><i></i><span id="lp-version">Windows · Material 3</span></span>
+            <h1 class="lp-h1">Твоя музыка —<br /><span class="lp-grad">всегда в поле зрения</span></h1>
+            <p class="lp-sub">Настольный плеер Hopify: трек живёт в Dynamic Island поверх экрана, Discord показывает, что ты слушаешь, а внизу окна бродит пиксельный маскот и кидается снежками.</p>
+            <div class="lp-cta">
+              <a class="lp-btn lp-btn-primary" id="lp-dl-desktop" href="https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-Desktop.zip">⬇ Скачать для Windows</a>
+              <a class="lp-btn lp-btn-ghost" href="#features">Что внутри</a>
+            </div>
+            <p class="lp-note">Desktop-версия <span id="lp-size-desktop">13 МБ</span> · или <a id="lp-dl-exe" href="https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify.exe">один Hopify.exe</a> без распаковки · Windows 10/11, нужен WebView2</p>
+
+            <div class="lp-island-zone" aria-hidden="true">
+              <svg class="lp-mascot" viewBox="0 0 60 52">
+                <rect x="10" y="2" width="40" height="8" rx="2" fill="#ffa15c" />
+                <rect x="6" y="10" width="48" height="22" fill="#f2833f" />
+                <rect x="0" y="20" width="8" height="10" fill="#f2833f" />
+                <rect x="52" y="20" width="8" height="10" fill="#f2833f" />
+                <rect x="6" y="30" width="48" height="4" fill="#dd6f31" />
+                <rect x="16" y="16" width="5" height="8" fill="#191009" />
+                <rect x="39" y="16" width="5" height="8" fill="#191009" />
+                <rect x="10" y="34" width="7" height="12" fill="#dd6f31" />
+                <rect x="23" y="34" width="7" height="12" fill="#dd6f31" />
+                <rect x="36" y="34" width="7" height="12" fill="#dd6f31" />
+                <rect x="47" y="34" width="7" height="12" fill="#dd6f31" />
+                <circle cx="56" cy="18" r="5" fill="#f4f9ff" />
+              </svg>
+              <div class="lp-island">
+                <div class="lp-cover"><span class="lp-eq"><i></i><i></i><i></i><i></i></span></div>
+                <div><b>Hopify</b> <span>— сейчас играет твой трек</span></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="lp-features" id="features">
+            <div class="lp-card"><div class="lp-ico">🏝️</div><h3>Dynamic Island</h3><p>Отдельное плавающее окно поверх экрана: обложка, название, полоса перемотки и управление. Раскрывается от наведения — и иногда оттуда выглядывает маскот.</p></div>
+            <div class="lp-card"><div class="lp-ico">🎮</div><h3>Discord Rich Presence</h3><p>Статус в Discord показывает текущий трек и прогресс. Application ID уже зашит в приложение — ничего настраивать не надо.</p></div>
+            <div class="lp-card"><div class="lp-ico">❄️🐱</div><h3>Снег и маскот</h3><p>Снег падает и налипает на кнопки — смахивается курсором. Пиксельный маскот бродит внизу окна, убегает от клика и кидается снежками в ответ.</p></div>
+            <div class="lp-card"><div class="lp-ico">🔄</div><h3>Авто-обновления</h3><p>Hopify сам проверяет сервер обновлений каждые 20 секунд, скачивает новую версию и применяется при следующем запуске.</p></div>
+            <div class="lp-card"><div class="lp-ico">🎨</div><h3>Фон под себя</h3><p>AMOLED, градиентные пресеты или своя картинка: размытие, затемнение и прозрачность карточек — всё в настройках. Плюс фоновая музыка с фейдами.</p></div>
+            <div class="lp-card"><div class="lp-ico">👤</div><h3>Профили и теги</h3><p>Локальные профили, статистика прослушиваний, теги за активность и донаты. Синхронизация — на свой сервер Hopify Sync из репозитория.</p></div>
+          </section>
+
+          <section class="lp-download" id="download">
+            <h2 class="lp-h2">Скачать Hopify</h2>
+            <div class="lp-dl-grid">
+              <a class="lp-dl" id="lp-dl-desktop2" href="https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-Desktop.zip">
+                <h3>🖥 Desktop</h3><p>Настоящее десктопное окно Windows (WebView2), без браузера. Распакуй архив и запусти Hopify.exe.</p>
+                <span class="lp-dl-cta">Скачать zip · <span id="lp-size-desktop2">13 МБ</span></span>
+              </a>
+              <a class="lp-dl" id="lp-dl-portable" href="https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-portable.zip">
+                <h3>🧳 Портативная</h3><p>Один exe со встроенным сервером: открывает плеер в браузере на 127.0.0.1:5173. Устанавливать ничего не надо.</p>
+                <span class="lp-dl-cta">Скачать zip · <span id="lp-size-portable">96 МБ</span></span>
+              </a>
+              <a class="lp-dl" id="lp-dl-exe2" href="https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify.exe">
+                <h3>⚡ Один exe</h3><p>Только главный файл десктопной сборки. Удобно, если не хочется распаковывать архив.</p>
+                <span class="lp-dl-cta">Hopify.exe · <span id="lp-size-exe">13 МБ</span></span>
+              </a>
+            </div>
+            <p class="lp-note" style="text-align:center; margin-top:18px;">После установки обновления прилетают сами. Если стоишь на версии старше 1.1.0-beta.8 — поставь один раз вручную.</p>
+          </section>
+
+          <footer class="lp-foot">
+            <span>Hopify · Windows · Material 3</span>
+            <span>
+              <a href="https://github.com/ScovilDev/Hopify" target="_blank" rel="noopener">Репозиторий</a> ·
+              <a href="https://donatty.com/hopify" target="_blank" rel="noopener">Поддержать (Donatty)</a> ·
+              <a href="https://scovildev.github.io/Hopify/update-server/latest.json" target="_blank" rel="noopener">latest.json</a>
+            </span>
+          </footer>
+        </div>
+      </div>
+    </div>
+    <script src="lp.js" defer></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

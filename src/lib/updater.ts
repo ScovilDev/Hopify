@@ -37,8 +37,8 @@ const CUSTOM_MANIFEST_URL = (import.meta.env.VITE_UPDATE_MANIFEST_URL as string 
  */
 export const MANIFEST_URLS: string[] = [
   ...(CUSTOM_MANIFEST_URL ? [CUSTOM_MANIFEST_URL] : []),
-  'https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/update-server/latest.json',
   'https://scovildev.github.io/Hopify/update-server/latest.json',
+  'https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/update-server/latest.json',
   'https://api.github.com/repos/ScovilDev/Hopify/contents/update-server/latest.json?ref=arena/2944875f-hopify',
 ];
 

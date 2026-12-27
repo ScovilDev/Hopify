@@ -1,12 +1,19 @@
 # Hopify 🎵
 
-Настольный музыкальный плеер в стиле **Material 3 (Material You)** на **Tauri 2 + Electron-костыле + React + TypeScript**: очередь, история, умные рекомендации, локальные профили, теги и достижения, донаты через Donatty и **Dynamic Island** поверх экрана.
+Настольный музыкальный плеер для Windows в стиле **Material 3**: очередь и история, локальные профили с тегами и статистикой, донаты через Donatty, **Dynamic Island** поверх экрана, Discord Rich Presence и пиксельный снежный маскот.
 
-Итоговая сборка для Windows — **`Hopify.exe`**. Версии:
+🌐 Страница проекта: <https://scovildev.github.io/Hopify/>
 
-1. **🖥 Десктопная, одним файлом (уже собрана):** `releases/Hopify-Desktop.zip` → `Hopify.exe` (13 МБ). Настоящее безрамочное окно приложения на WebView2 (zig cc + webview.h), интерфейс и WebView2Loader зашиты в exe. Пересборка: `bash scripts/build-desktop.sh`.
-2. **Браузерная портативная:** `releases/Hopify-portable.zip` — Bun-сервер открывает плеер в браузере (`bash scripts/build-exe.sh`).
-3. **Нативная Tauri:** на Windows `npm install && npm run tauri build` → установщик NSIS/MSI с треем и always-on-top островом поверх экрана.
+## ⬇️ Скачать Hopify для Windows
+
+| Сборка | Что это | Скачать |
+|---|---|---|
+| 🖥 **Desktop** | Настоящее десктопное окно (WebView2), Dynamic Island поверх экрана. Распакуй и запусти `Hopify.exe` | [**Hopify-Desktop.zip**](https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-Desktop.zip) (~13 МБ) |
+| 🧳 **Портативная** | Один exe со встроенным сервером — открывает плеер в браузере (`127.0.0.1:5173`) | [**Hopify-portable.zip**](https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-portable.zip) (~96 МБ) |
+| ⚡ **Один файл** | Только `Hopify.exe` десктопной сборки, без распаковки архива | [**Hopify.exe**](https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify.exe) (~13 МБ) |
+
+Windows 10/11; для Desktop нужен Microsoft Edge WebView2 Runtime (на Windows 11 уже установлен).
+После установки обновления прилетают сами (OTA): приложение проверяет сервер обновлений каждые 20 секунд. Манифест: <https://scovildev.github.io/Hopify/update-server/latest.json> (запасные: raw-ветка репозитория и GitHub API).
 
 ![Иконка Hopify](public/icons/hopify.svg)
 
