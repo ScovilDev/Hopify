@@ -1,7 +1,7 @@
 {
   "name": "hopify",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0-beta",
   "type": "module",
   "description": "Hopify — desktop music player (Material 3, Tauri)",
   "scripts": {

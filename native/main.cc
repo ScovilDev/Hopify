@@ -417,6 +417,101 @@ static void proxyStreamApi(const std::string &target, const std::string &range,
   WinHttpCloseHandle(hSession);
 }
 
+// ── Discord Rich Presence (IPC-пайп \ discord-ipc-0..9) ──────────────────────────
+// Статус «слушает Hopify»: название трека, артист и прогресс (timestamps).
+static HANDLE g_discordPipe = INVALID_HANDLE_VALUE;
+static std::string g_discordClientId;
+
+static std::string jsonEscape(const std::string &in) {
+  std::string out;
+  for (unsigned char ch : in) {
+    switch (ch) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (ch < 0x20) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", ch); out += b; }
+        else out += (char)ch;
+    }
+  }
+  return out;
+}
+
+static bool discordSendFrame(uint32_t opcode, const std::string &json) {
+  if (g_discordPipe == INVALID_HANDLE_VALUE) return false;
+  uint32_t hdr[2] = {opcode, (uint32_t)json.size()};
+  DWORD written = 0;
+  auto kill = [&]() { CloseHandle(g_discordPipe); g_discordPipe = INVALID_HANDLE_VALUE; g_discordClientId.clear(); return false; };
+  if (!WriteFile(g_discordPipe, hdr, sizeof(hdr), &written, nullptr)) return kill();
+  if (!WriteFile(g_discordPipe, json.data(), (DWORD)json.size(), &written, nullptr)) return kill();
+  return true;
+}
+
+static bool discordConnect(const std::string &clientId) {
+  if (clientId.empty()) return false;
+  if (g_discordPipe != INVALID_HANDLE_VALUE && g_discordClientId == clientId) return true;
+  if (g_discordPipe != INVALID_HANDLE_VALUE) {
+    CloseHandle(g_discordPipe);
+    g_discordPipe = INVALID_HANDLE_VALUE;
+    g_discordClientId.clear();
+  }
+  for (int i = 0; i < 10; i++) {
+    char name[64];
+    snprintf(name, sizeof(name), "\\\\.\\pipe\\discord-ipc-%d", i);
+    HANDLE h = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+      g_discordPipe = h;
+      g_discordClientId = clientId;
+      discordSendFrame(0, "{\"v\":1,\"client_id\":\"" + clientId + "\"}");
+      return true;
+    }
+  }
+  return false;
+}
+
+// JS шлёт: presence|clientId|title|artist|album|start|end|playing|cover (поля — encodeURIComponent)
+static void onDiscordPresence(const char *seq, const char *req, void *arg) {
+  auto *w = static_cast<webview_t>(arg);
+  std::string r = req ? req : "";
+  auto pos = r.find("presence|");
+  if (pos != std::string::npos) {
+    std::string flat = r.substr(pos);
+    auto qend = flat.find('"');
+    if (qend != std::string::npos) flat = flat.substr(0, qend);
+    std::vector<std::string> f;
+    size_t beg = 0;
+    while (true) {
+      auto bar = flat.find('|', beg);
+      if (bar == std::string::npos) { f.push_back(urlDecode(flat.substr(beg))); break; }
+      f.push_back(urlDecode(flat.substr(beg, bar - beg)));
+      beg = bar + 1;
+    }
+    if (f.size() >= 8 && discordConnect(f[1])) {
+      const std::string &title = f[2], &artist = f[3];
+      std::string activity;
+      if (title.empty()) {
+        activity = "null";
+      } else {
+        activity = "{\"details\":\"" + jsonEscape(title) + "\",\"state\":\"" + jsonEscape(artist) + "\"";
+        if (f[7] == "1" && !f[5].empty() && f[5] != "0") {
+          activity += ",\"timestamps\":{\"start\":" + f[5];
+          if (!f[6].empty() && f[6] != "0") activity += ",\"end\":" + f[6];
+          activity += "}";
+        }
+        activity += ",\"buttons\":[{\"label\":\"Слушать в Hopify\",\"url\":\"https://donatty.com/hopify\"}],\"instance\":true}";
+      }
+      std::string nonce = std::to_string(GetTickCount64());
+      std::string json = "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":" +
+                         std::to_string(GetCurrentProcessId()) +
+                         ",\"activity\":" + activity + "},\"nonce\":\"" + nonce + "\"}";
+      discordSendFrame(1, json);
+    }
+  }
+  webview_return(w, seq, 0, "null");
+}
+
 static void serveConn(SOCKET c) {
   std::string req;
   char buf[4096];
@@ -568,6 +663,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   if (hwnd) { makeFrameless(hwnd); setWindowIcons(hwnd); }
 
   webview_bind(w, "desktop_cmd", onDesktopCmd, w);
+  webview_bind(w, "discord_presence", onDiscordPresence, w);
   webview_bind(w, "check_war_thunder", onCheckWarThunder, w);
 
   if (!startHttpServer(webDir)) {

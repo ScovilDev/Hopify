@@ -116,6 +116,18 @@ scripts/screenshot.mjs          — скриншоты выше
 screenshots/                    — картинки из этого README
 ```
 
+## Обновления и версии
+
+С 1.1.0 релизы идут по бета-схеме: **Beta 1.x.x** (например, `1.1.0-beta`). Версия зашита в `src/lib/version.ts` (и продублирована в `package.json`).
+
+Приложение каждые **20 секунд** опрашивает `update-server/latest.json` (raw-файл репозитория, URL можно переопределить `VITE_UPDATE_MANIFEST_URL`). Если в манифесте версия новее текущей — тост-уведомление, точка на вкладке «Обновления» и карточка обновления: версия, размер архивов и список изменений.
+
+Как выпустить следующую версию:
+1. Бампни `APP_VERSION` в `src/lib/version.ts` и `"version"` в `package.json`.
+2. Пересобери оба exe (`scripts/build-desktop.sh`, `scripts/build-exe.sh`), обнови zip'ы в `releases/`.
+3. Обнови `update-server/latest.json`: версию, `sizeDesktop`/`sizePortable` (размер zip в байтах), changelog и ссылки.
+4. Закоммить и запушь, создай GitHub Release с тегом `v<версия>`.
+
 ## Проверка без .exe
 
 ```bash

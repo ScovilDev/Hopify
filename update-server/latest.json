@@ -1,0 +1,19 @@
+{
+  "version": "1.1.0-beta",
+  "channel": "beta",
+  "publishedAt": "2026-12-27",
+  "sizeDesktop": 12994139,
+  "sizePortable": 95726565,
+  "changelog": [
+    "Система обновлений: приложение каждые 20 секунд проверяет сервер и уведомляет о новой версии",
+    "Новая вкладка «Обновления»: версия, размер скачивания и список изменений",
+    "Discord Rich Presence: в профиле видно, какой трек играет и на какой секунде он сейчас (десктопная сборка, Настройки → Discord)",
+    "Подборки больше не показывают уже прослушанные треки — исключается вся история, а не последние 40",
+    "Остров: окно аккуратно обрезается по пилюле и следует за hover-анимацией покадрово",
+    "Стримы идут через встроенный прокси /api-stream — настоящие треки из поиска теперь играют везде"
+  ],
+  "downloads": {
+    "desktop": "https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-Desktop.zip",
+    "portable": "https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-portable.zip"
+  }
+}

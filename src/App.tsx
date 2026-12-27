@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { PlayerProvider, usePlayer } from './player/PlayerContext';
 import PlayerBar from './components/PlayerBar';
 import IslandView from './components/IslandView';
@@ -13,9 +13,12 @@ import { allTagsOf, TAG_DEFS, tagDef } from './lib/tags';
 import { getBrowse, getTrending, isMockForced, searchTracks, setMockForced, usingMock } from './lib/musicApi';
 import { hasTaste, rankPopular, rankSimilar, recommendationQueries, isRussianTrack, isVibeTrack } from './lib/recommendations';
 import { backendEnabled, cloudSession, cloudSignIn, cloudSignOut, cloudSignUp, syncCurrentLocalProfile } from './lib/backend';
+import { APP_VERSION, formatVersion } from './lib/version';
+import { checkForUpdates, dismissVersion, dismissedVersion, fmtBytes, getUpdateState, startUpdater, stopUpdater, subscribeUpdates } from './lib/updater';
+import { discordClientId, discordEnabledPref, maybeSendPresence, setDiscordClientId, setDiscordEnabledPref } from './lib/discord';
 import type { IslandCommand } from './lib/islandBus';
 
-type View = 'home' | 'search' | 'queue' | 'profile' | 'donate' | 'settings';
+type View = 'home' | 'search' | 'queue' | 'profile' | 'donate' | 'settings' | 'updates';
 type Theme = 'amoled' | 'dark' | 'light' | 'dynamic';
 
 const DONATE_URL = 'https://donatty.com/hopify';
@@ -113,6 +116,34 @@ function Shell(props: ShellProps) {
   const [toast, setToast] = useState<string | null>(null);
   const player = usePlayer();
 
+  // Система обновлений: проверка сервера каждые 20 секунд + тост при новой версии
+  const updateState = useSyncExternalStore(subscribeUpdates, getUpdateState);
+  const [dismissedVer, setDismissedVer] = useState<string | null>(() => dismissedVersion());
+  const prevUpdateStatus = React.useRef<string>('idle');
+  useEffect(() => {
+    startUpdater();
+    return () => stopUpdater();
+  }, []);
+  useEffect(() => {
+    if (updateState.status === 'available' && updateState.manifest &&
+        prevUpdateStatus.current !== 'available' &&
+        updateState.manifest.version !== dismissedVer) {
+      showToast(`Доступно обновление ${formatVersion(updateState.manifest.version)} — вкладка «Обновления»`);
+    }
+    prevUpdateStatus.current = updateState.status;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updateState.status, updateState.manifest?.version]);
+  const updateDot = updateState.status === 'available' && !!updateState.manifest &&
+    updateState.manifest.version !== dismissedVer;
+
+  // Discord Rich Presence: что слушаем и прогресс трека (троттлинг внутри discord.ts)
+  useEffect(() => {
+    maybeSendPresence({
+      track: player.current, playing: player.playing,
+      position: player.position, duration: player.duration,
+    });
+  }, [player.current, player.playing, player.position, player.duration]);
+
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(null), 3200); };
   (window as any).__hopifyToast = showToast;
 
@@ -166,6 +197,7 @@ function Shell(props: ShellProps) {
     { id: 'profile', label: 'Профиль', icon: 'account_circle' },
     { id: 'donate', label: 'Донат', icon: 'volunteer_activism' },
     { id: 'settings', label: 'Настройки', icon: 'settings' },
+    { id: 'updates', label: 'Обновления', icon: 'system_update' },
   ];
 
   // Десктопный мост: WebView2-хост (bind desktop_cmd) или Electron (preload hopifyDesktop)
@@ -202,7 +234,7 @@ function Shell(props: ShellProps) {
         <nav className="topnav-tabs">
           {nav.map(n => (
             <button key={n.id} className={`topnav-item ${view === n.id ? 'active' : ''}`} onClick={() => setView(n.id)}>
-              {n.label}
+              {n.label}{n.id === 'updates' && updateDot && <span className="nav-dot" title="Доступно обновление" />}
             </button>
           ))}
         </nav>
@@ -236,6 +268,7 @@ function Shell(props: ShellProps) {
         {view === 'profile' && <ProfileView {...props} openAuth={() => setAuthOpen(true)} showToast={showToast} />}
         {view === 'donate' && <DonateView {...props} showToast={showToast} />}
         {view === 'settings' && <SettingsView {...props} />}
+        {view === 'updates' && <UpdatesView onDismiss={v => { dismissVersion(v); setDismissedVer(v); }} />}
       </main>
 
       {props.islandOn && !isDesktopApp && (
@@ -678,6 +711,105 @@ function CloudCard() {
   );
 }
 
+/* ---------------- Обновления ---------------- */
+function UpdatesView({ onDismiss }: { onDismiss: (v: string) => void }) {
+  const st = useSyncExternalStore(subscribeUpdates, getUpdateState);
+  const [, force] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => force(x => x + 1), 1000); // живой «N сек назад»
+    return () => clearInterval(id);
+  }, []);
+  const m = st.manifest;
+  const ago = st.lastChecked ? Math.max(0, Math.floor((Date.now() - st.lastChecked) / 1000)) : null;
+
+  return (
+    <div className="view fade">
+      <section className="card">
+        <h3><Icon name="system_update" />Обновления Hopify</h3>
+        <p className="muted">
+          У тебя установлена версия <b>{formatVersion(APP_VERSION)}</b> ({APP_VERSION}).
+          Приложение само проверяет сервер обновлений каждые 20 секунд — вручную можно кнопкой ниже.
+          {ago !== null && <> Последняя проверка: {ago === 0 ? 'только что' : `${ago} сек назад`}.</>}
+        </p>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button className="tonal-btn" onClick={() => void checkForUpdates(true)} disabled={st.status === 'checking'}>
+            <Icon name="refresh" size={18} />{st.status === 'checking' ? 'Проверяем…' : 'Проверить сейчас'}
+          </button>
+        </div>
+      </section>
+
+      {st.status === 'checking' && !m && (
+        <div className="loading"><span className="spinner" />Спрашиваем сервер обновлений…</div>
+      )}
+
+      {st.status === 'error' && (
+        <section className="card">
+          <h3><Icon name="cloud_off" />Не удалось проверить обновления</h3>
+          <p className="muted">Сервер обновлений недоступен ({st.error || 'ошибка сети'}). Попробуй позже — приложение само повторит через 20 секунд.</p>
+        </section>
+      )}
+
+      {st.status === 'latest' && m && (
+        <section className="card">
+          <h3><Icon name="check_circle" filled />Установлена последняя версия</h3>
+          <p className="muted">Hopify {formatVersion(m.version)} — самая свежая сборка. Обновления появятся здесь автоматически, как только выйдут.</p>
+        </section>
+      )}
+
+      {st.status === 'available' && m && (
+        <section className="card upd-available">
+          <h3><Icon name="new_releases" filled />Доступно обновление: {formatVersion(m.version)}</h3>
+          <p className="muted">
+            Версия {m.version}{m.publishedAt ? ` · опубликована ${m.publishedAt}` : ''}
+            {m.channel ? ` · канал ${m.channel}` : ''}
+          </p>
+          <div className="upd-sizes">
+            <span><Icon name="desktop_windows" size={18} />Десктопная версия: <b>{fmtBytes(m.sizeDesktop)}</b></span>
+            <span><Icon name="language" size={18} />Портативная версия: <b>{fmtBytes(m.sizePortable)}</b></span>
+          </div>
+          <h4 className="modal-sub">Что изменилось</h4>
+          <ul className="upd-list">
+            {m.changelog.map((c, i) => <li key={i}>{c}</li>)}
+          </ul>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <a className="filled-btn" href={m.downloads.desktop} target="_blank" rel="noreferrer">
+              <Icon name="download" size={18} />Скачать десктопную ({fmtBytes(m.sizeDesktop)})
+            </a>
+            <a className="tonal-btn" href={m.downloads.portable} target="_blank" rel="noreferrer">
+              <Icon name="download" size={18} />Скачать портативную ({fmtBytes(m.sizePortable)})
+            </a>
+            <button className="text-btn" onClick={() => onDismiss(m.version)}>Напомнить позже</button>
+          </div>
+          <p className="muted">Скачай архив, распакуй в новую папку и запусти Hopify.exe — профиль, история и настройки подтянутся с этого устройства автоматически (localStorage тот же).</p>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function DiscordCard() {
+  const [clientId, setClientId] = useState(() => discordClientId());
+  const [on, setOn] = useState(() => discordEnabledPref());
+  return (
+    <>
+      <label className="switch big">
+        <input type="checkbox" checked={on} onChange={e => { setOn(e.target.checked); setDiscordEnabledPref(e.target.checked); }} />
+        Показывать в Discord, что слушаю
+      </label>
+      <label className="field">Discord Application ID
+        <input type="text" placeholder="например, 123456789012345678" value={clientId}
+          onChange={e => { setClientId(e.target.value); setDiscordClientId(e.target.value); }} />
+      </label>
+      <ol className="muted upd-list">
+        <li>Зайди на <b>discord.com/developers/applications</b> → New Application → назови «Hopify».</li>
+        <li>Слева General Information → скопируй <b>Application ID</b> и вставь в поле выше.</li>
+        <li>Включи тумблер — в профиле Discord появятся название трека, артист и прогресс прослушивания.</li>
+      </ol>
+      <p className="muted">Rich Presence работает в десктопной сборке (Windows). Без Application ID статус не отправляется — приложение работает как обычно.</p>
+    </>
+  );
+}
+
 function SettingsView(props: ShellProps) {
   const themes: { id: Theme; label: string; desc: string; icon: string }[] = [
     { id: 'amoled', label: 'AMOLED', desc: 'Чистый чёрный, по умолчанию', icon: 'dark_mode' },
@@ -713,6 +845,11 @@ function SettingsView(props: ShellProps) {
         <h3><Icon name="sports_bar" />Пасхалка «Пиво»</h3>
         <label className="switch big"><input type="checkbox" checked={props.wtCheck} onChange={e => props.setWtCheck(e.target.checked)} />Проверять запущенный War Thunder (только десктоп)</label>
         <p className="muted">В Tauri-сборке Rust-команда <code>check_war_thunder</code> смотрит список процессов Windows. В браузере детект недоступен — тег можно выдать только вручную владельцем.</p>
+      </section>
+
+      <section className="card">
+        <h3><Icon name="sports_esports" />Discord Rich Presence</h3>
+        <DiscordCard />
       </section>
 
       <section className="card">

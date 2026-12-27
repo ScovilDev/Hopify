@@ -76,9 +76,26 @@ export function buildTasteProfile(history: PlayRecord[]): TasteProfile {
   };
 }
 
+const trackKey = (title: string, artist: string) =>
+  `${title.toLowerCase().replace(/[^a-zа-я0-9]+/gi, ' ').trim()}|${artist.toLowerCase().split(/,|\bfeaturing\b|&/)[0].trim()}`;
+
+/** Всё прослушанное пользователем — подлежит исключению из подборок целиком
+ *  (и по id, и по «название|артист»: один трек приходит с разными id). */
+export function playedKeys(history: PlayRecord[]): Set<string> {
+  const out = new Set<string>();
+  for (const h of history) {
+    out.add(`id:${h.trackId}`);
+    out.add(`key:${trackKey(h.title, h.artist)}`);
+  }
+  return out;
+}
+
+const isPlayed = (t: Track, played: Set<string>) =>
+  played.has(`id:${t.id}`) || played.has(`key:${trackKey(t.title, t.artist)}`);
+
 /** Оценка кандидата 0..~10. Чем выше — тем больше похож на вкус пользователя. */
 export function scoreCandidate(t: Track, profile: TasteProfile, excludeIds: Set<string>): number {
-  if (excludeIds.has(t.id)) return -Infinity;
+  if (excludeIds.has(`id:${t.id}`) || excludeIds.has(`key:${trackKey(t.title, t.artist)}`)) return -Infinity;
   let s = 0;
   const mainArtist = t.artist.toLowerCase().split(/,|\bfeaturing\b|&/)[0].trim();
   s += (profile.artists.get(mainArtist) || 0) * 1.6;
@@ -99,11 +116,17 @@ export function scoreCandidate(t: Track, profile: TasteProfile, excludeIds: Set<
 
 export function rankSimilar(candidates: Track[], history: PlayRecord[], limit = 12): Track[] {
   const profile = buildTasteProfile(history);
-  const seen = new Set(history.slice(-40).map(h => h.trackId));
-  const unique = new Map<string, Track>();
-  for (const c of candidates) if (!unique.has(c.id)) unique.set(c.id, c);
-  return [...unique.values()]
-    .map(t => ({ t, s: scoreCandidate(t, profile, seen) }))
+  const played = playedKeys(history); // исключаем ВСЁ прослушанное, не только последние 40
+  const unique: Track[] = [];
+  const seenIds = new Set<string>(), seenKeys = new Set<string>();
+  for (const c of candidates) {
+    const k = trackKey(c.title, c.artist);
+    if (seenIds.has(c.id) || seenKeys.has(k)) continue; // один трек с разными id — один раз в подборке
+    seenIds.add(c.id); seenKeys.add(k);
+    unique.push(c);
+  }
+  return unique
+    .map(t => ({ t, s: scoreCandidate(t, profile, played) }))
     .filter(x => x.s > -Infinity)
     .sort((a, b) => b.s - a.s)
     .slice(0, limit)
@@ -117,10 +140,16 @@ export function hasTaste(history: PlayRecord[]): boolean {
 
 /** Популярное сейчас: сохраняем порядок чарта API (популярность), исключая недавно сыгранное. */
 export function rankPopular(candidates: Track[], history: PlayRecord[], limit = 12): Track[] {
-  const seen = new Set(history.slice(-20).map(h => h.trackId));
-  const unique = new Map<string, Track>();
-  for (const c of candidates) if (!unique.has(c.id) && !seen.has(c.id)) unique.set(c.id, c);
-  return [...unique.values()].slice(0, limit);
+  const played = playedKeys(history); // прослушанное не показываем снова — ни в чарте-подборке, нигде
+  const unique: Track[] = [];
+  const seenIds = new Set<string>(), seenKeys = new Set<string>();
+  for (const c of candidates) {
+    const k = trackKey(c.title, c.artist);
+    if (isPlayed(c, played) || seenIds.has(c.id) || seenKeys.has(k)) continue;
+    seenIds.add(c.id); seenKeys.add(k);
+    unique.push(c);
+  }
+  return unique.slice(0, limit);
 }
 
 /** Запросы для автоподбора: топ-артист, топ-язык/вайб — чтобы API искал похожее, а не рандом. */
