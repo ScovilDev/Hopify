@@ -3,7 +3,7 @@
  * При выпуске: бампни APP_VERSION здесь (и "version" в package.json),
  * пересобери, обнови update-server/latest.json (версия, размеры, чейнджлог).
  */
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
 
 /** Человеческая подпись: '1.1.0-beta' -> 'Beta 1.1.0', '1.1.0-beta.2' -> 'Beta 1.1.0.2' */
 export function formatVersion(v: string): string {

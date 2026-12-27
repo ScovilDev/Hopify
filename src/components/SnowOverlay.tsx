@@ -29,7 +29,7 @@ export function WinterCard() {
         onChange={e => { setSnow(e.target.checked); setSnowEnabled(e.target.checked); }} />Снег на интерфейсе — налипает на кнопки и карточки, стирается курсором</label>
       <label className="switch big"><input type="checkbox" checked={mascot}
         onChange={e => { setMascot(e.target.checked); setMascotEnabled(e.target.checked); }} />Маскот — пиксельный дружок, который бродит внизу приложения и заглядывает из Dynamic Island</label>
-      <p className="muted">Снег собирается на верхних краях кнопок и панелей — поводи курсором, чтобы смахнуть. Маскот убегает от курсора, а иногда кидается снежками.</p>
+      <p className="muted">Снег собирается на верхних краях кнопок и панелей — поводи курсором, чтобы смахнуть. Маскот бродит внизу приложения; ткни по нему — убежит и может в ответ кинуть снежок.</p>
     </section>
   );
 }
@@ -125,20 +125,36 @@ export default function SnowOverlay() {
       return arr;
     }
 
-    function refreshLedges() {
-      ledges = [];
-      document.querySelectorAll(LEDGE_SEL).forEach(elm => {
-        const r = elm.getBoundingClientRect();
-        if (r.width < 26 || r.height < 14 || r.bottom < -12 || r.top > H + 12) return;
-        ensureHeights(elm, r.width);
-        ledges.push({ key: elm, left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width });
-      });
-      ledges.push({ key: GROUND, left: 0, top: H, right: W, bottom: H, w: W });
+    // Позиции известных элементов — дёшево перемерить на каждый кадр скролла:
+    // тогда шапки едут вместе с контентом и не отстают/не растягиваются.
+    function measureLedges() {
+      for (const l of ledges) {
+        if (l.key === GROUND) { l.left = 0; l.top = H; l.right = W; l.bottom = H; l.w = W; continue; }
+        const r = (l.key as Element).getBoundingClientRect();
+        l.left = r.left; l.top = r.top; l.right = r.right; l.bottom = r.bottom; l.w = r.width;
+      }
       if (groundH.length !== Math.ceil(W / COL_W)) {
         const nh = new Float32Array(Math.ceil(W / COL_W));
         nh.set(groundH.subarray(0, Math.min(groundH.length, nh.length)));
         groundH = nh;
       }
+    }
+    // Список элементов пересобираем реже (новые экраны/контент): добавляем новые, чистим удалённые.
+    // Элементы вне экрана НЕ выбрасываем — снег на них должен сохраняться при возврате скроллом.
+    function discoverLedges() {
+      ledges = ledges.filter(l => l.key === GROUND || (l.key as Element).isConnected);
+      const have = new Set(ledges.map(l => l.key));
+      document.querySelectorAll(LEDGE_SEL).forEach(elm => {
+        if (have.has(elm)) return;
+        const r = elm.getBoundingClientRect();
+        if (r.width < 26 || r.height < 14) return;
+        ensureHeights(elm, r.width);
+        ledges.push({ key: elm, left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width });
+      });
+      if (!ledges.some(l => l.key === GROUND)) {
+        ledges.push({ key: GROUND, left: 0, top: H, right: W, bottom: H, w: W });
+      }
+      measureLedges();
     }
 
     function arrOf(l: Ledge): Float32Array {
@@ -171,7 +187,7 @@ export default function SnowOverlay() {
     };
     const feetY = () => H - 4;
 
-    function doThrow(tx: number, ty: number) {
+    function doThrow(tx: number, ty: number, asState = true) {
       const hx = m.x + m.dir * 27;
       const hy = feetY() - 36;
       const T = rand(0.5, 0.7);
@@ -181,12 +197,11 @@ export default function SnowOverlay() {
         vy: (ty - hy) / T - 0.5 * GRAV * T,
         t: 0, dur: T + 0.25,
       });
-      m.state = 'throw';
-      m.t = 0.45;
+      if (asState) { m.state = 'throw'; m.t = 0.45; }
     }
 
-    function startFlee() {
-      m.dir = m.x <= mouse.x ? -1 : 1;
+    function startFlee(fromX?: number) {
+      m.dir = m.x <= (fromX ?? mouse.x) ? -1 : 1;
       m.state = 'flee';
       m.t = 0.55;
       spawnSpray(m.x, feetY() - 2, 7, 130);
@@ -194,17 +209,12 @@ export default function SnowOverlay() {
 
     function pickNext() {
       const r = Math.random();
-      if (r < 0.5) {
+      if (r < 0.55) {
         m.targetX = rand(50, W - 50);
         m.dir = m.targetX >= m.x ? 1 : -1;
         m.state = 'walk';
         m.t = 6;
       } else if (r < 0.75) {
-        const recent = performance.now() - mouse.last < 3000;
-        const tx = recent ? mouse.x : rand(W * 0.12, W * 0.88);
-        const ty = recent ? mouse.y : rand(H * 0.2, H * 0.55);
-        doThrow(tx, ty);
-      } else if (r < 0.88) {
         m.hopT = m.hopDur;
         m.state = 'idle';
         m.t = rand(1.2, 2.6);
@@ -297,19 +307,18 @@ export default function SnowOverlay() {
       eraseAt(e.clientX, e.clientY, 5);
       if (!mascotOn) return;
       const fy = feetY();
-      if (Math.abs(e.clientX - m.x) < 42 && e.clientY > fy - 56 && e.clientY < fy + 8) {
-        startFlee();
-        doThrow(e.clientX, e.clientY);
+      if (Math.abs(e.clientX - m.x) < 40 && e.clientY > fy - 60 && e.clientY < fy + 10) {
+        startFlee(e.clientX);
+        if (Math.random() < 0.6) doThrow(e.clientX, e.clientY, false);
       }
     };
-    const onScroll = () => refreshLedges();
     const onResize = () => {
       W = window.innerWidth; H = window.innerHeight;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      refreshLedges();
+      discoverLedges();
     };
 
     /* ── цикл ── */
@@ -343,6 +352,7 @@ export default function SnowOverlay() {
         // снежные шапки на верхних краях
         ctx.fillStyle = 'rgba(238,246,255,0.96)';
         for (const l of ledges) {
+          if (l.top > H + 24 || l.bottom < -24) continue;
           const arr = arrOf(l);
           let any = false;
           for (let i = 0; i < arr.length; i++) if (arr[i] > 0.3) { any = true; break; }
@@ -378,8 +388,6 @@ export default function SnowOverlay() {
         m.blinkT -= dt;
         if (m.blinkT <= 0) { m.blinking = !m.blinking; m.blinkT = m.blinking ? 0.13 : rand(2.2, 4.8); }
         if (m.hopT > 0) m.hopT -= dt;
-        const dCursor = Math.hypot(mouse.x - m.x, mouse.y - (feetY() - 24));
-        if (m.state !== 'flee' && dCursor < 85 && performance.now() - mouse.last < 4000) startFlee();
         switch (m.state) {
           case 'idle':
             m.t -= dt;
@@ -440,27 +448,28 @@ export default function SnowOverlay() {
 
     onResize();
     resetFlakes(true);
-    refreshLedges();
-    const refreshTimer = window.setInterval(refreshLedges, 700);
-    const scrollTimer = { v: 0 } as { v: number };
-    const onScrollThrottled = () => {
-      window.clearTimeout(scrollTimer.v);
-      scrollTimer.v = window.setTimeout(refreshLedges, 160);
+    discoverLedges();
+    const refreshTimer = window.setInterval(discoverLedges, 1200);
+    // Скролл: перемеряем позиции на ближайший кадр — шапки не отстают от контента
+    let scrollQueued = false;
+    const onScrollNow = () => {
+      if (scrollQueued) return;
+      scrollQueued = true;
+      requestAnimationFrame(() => { scrollQueued = false; measureLedges(); });
     };
     window.addEventListener('resize', onResize);
     window.addEventListener('pointermove', onMove, { passive: true });
     window.addEventListener('pointerdown', onDown);
-    window.addEventListener('scroll', onScrollThrottled, true);
+    window.addEventListener('scroll', onScrollNow, true);
     raf = requestAnimationFrame(frame);
 
     return () => {
       cancelAnimationFrame(raf);
       window.clearInterval(refreshTimer);
-      window.clearTimeout(scrollTimer.v);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('scroll', onScrollThrottled, true);
+      window.removeEventListener('scroll', onScrollNow, true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snowOn, mascotOn]);
