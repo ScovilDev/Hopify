@@ -555,18 +555,56 @@ static void otaDownloadThread(std::string url) {
   HINTERNET hSession = WinHttpOpen(L"Hopify/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!hSession) { fail("WinHttpOpen не удался"); return; }
   WinHttpSetTimeouts(hSession, 10000, 10000, 15000, 60000);
-  HINTERNET hConnect = WinHttpConnect(hSession, toWide(hostName).c_str(), port, 0);
-  HINTERNET hReq = hConnect ? WinHttpOpenRequest(hConnect, L"GET", toWide(path).c_str(), nullptr, WINHTTP_NO_REFERER,
-                                                  WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0) : nullptr;
-  if (!hReq) { if (hConnect) WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); fail("нет соединения с сервером обновлений"); return; }
-  WinHttpAddRequestHeaders(hReq, L"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", -1, WINHTTP_ADDREQ_FLAG_ADD);
-  if (!WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(hReq, nullptr)) {
-    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); fail("сервер обновлений не ответил"); return;
+  HINTERNET hConnect = nullptr;
+  HINTERNET hReq = nullptr;
+  DWORD code = 0;
+  ULONGLONG total = 0;
+  bool gotResponse = false;
+  // raw.githubusercontent отвечает 302 на media.githubusercontent.com: идём за редиректами вручную
+  for (int hop = 0; hop <= 5 && !gotResponse; hop++) {
+    bool secure2 = url.rfind("https://", 0) == 0;
+    size_t hb = url.find("://");
+    if (hb == std::string::npos) break;
+    hb += 3;
+    size_t pb = url.find('/', hb);
+    std::string host2 = url.substr(hb, (pb == std::string::npos ? url.size() : pb) - hb);
+    std::string path2 = pb == std::string::npos ? "/" : url.substr(pb);
+    INTERNET_PORT port2 = secure2 ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT;
+    std::string hostName2 = host2;
+    auto colon2 = host2.find(':');
+    if (colon2 != std::string::npos) { port2 = (INTERNET_PORT)atoi(host2.c_str() + colon2 + 1); hostName2 = host2.substr(0, colon2); }
+    hConnect = WinHttpConnect(hSession, toWide(hostName2).c_str(), port2, 0);
+    hReq = hConnect ? WinHttpOpenRequest(hConnect, L"GET", toWide(path2).c_str(), nullptr, WINHTTP_NO_REFERER,
+                                          WINHTTP_DEFAULT_ACCEPT_TYPES, secure2 ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+    if (!hReq) break;
+    { DWORD pol = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS; WinHttpSetOption(hReq, WINHTTP_OPTION_REDIRECT_POLICY, &pol, sizeof(pol)); }
+    WinHttpAddRequestHeaders(hReq, L"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", -1, WINHTTP_ADDREQ_FLAG_ADD);
+    if (!WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(hReq, nullptr)) break;
+    DWORD codeLen = sizeof(code);
+    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &codeLen, nullptr);
+    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+      WCHAR locBuf[2048]; DWORD locLen = sizeof(locBuf);
+      if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, locBuf, &locLen, nullptr)) {
+        std::string loc;
+        for (DWORD i = 0; locBuf[i]; i++) loc += (char)(locBuf[i] > 127 ? '?' : (char)locBuf[i]);
+        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect); hReq = nullptr; hConnect = nullptr;
+        url = loc;
+        continue;
+      }
+    }
+    gotResponse = (code >= 200 && code < 300);
+    if (gotResponse) {
+      DWORD totalLen = sizeof(total);
+      WinHttpQueryHeaders(hReq, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &total, &totalLen, nullptr);
+    }
   }
-  DWORD code = 0, codeLen = sizeof(code);
-  WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &codeLen, nullptr);
-  DWORD total = 0, totalLen = sizeof(total);
-  WinHttpQueryHeaders(hReq, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &total, &totalLen, nullptr);
+  if (!gotResponse || !hReq) {
+    if (hReq) WinHttpCloseHandle(hReq);
+    if (hConnect) WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    fail(("сервер обновлений не ответил (HTTP " + std::to_string(code) + ")").c_str());
+    return;
+  }
 
   HANDLE hf = CreateFileW(dest.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (hf == INVALID_HANDLE_VALUE) {
@@ -583,12 +621,13 @@ static void otaDownloadThread(std::string url) {
     DWORD wrote = 0;
     if (!WriteFile(hf, buf.data(), readn, &wrote, nullptr) || wrote != readn) { ok = false; break; }
     done += readn;
-    int pct = total ? (int)(done * 100 / total) : (int)(done / 1024);
+    int pct = total ? (int)(done * 100 / total) : (int)(done / (1024 * 128));
+    if (pct > 99) pct = 99;
     if (pct != lastPct && pct >= 0 && pct <= 100) { lastPct = pct; otaEval("progress", std::to_string(pct)); }
   }
   CloseHandle(hf);
   WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
-  if (!ok || code < 200 || code >= 300 || done < 1024 * 1024) { fail("скачивание обновления оборвалось"); return; }
+  if (!ok || code < 200 || code >= 300 || done < 1024 * 1024) { fail(("скачивание обновления оборвалось (HTTP " + std::to_string(code) + ", получено " + std::to_string(done / 1024) + " КБ)").c_str()); return; }
   g_otaNewPath = dest;
   otaEval("done", "0");
 }

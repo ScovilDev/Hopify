@@ -31,13 +31,14 @@ export interface UpdateState {
 const CUSTOM_MANIFEST_URL = (import.meta.env.VITE_UPDATE_MANIFEST_URL as string | undefined)?.replace(/\/$/, '');
 
 /**
- * Адреса манифеста по приоритету. Pages — на вырост (если включён в репозитории,
- * он подхватится сам), raw-ветка — текущий рабочий, GitHub API с Accept: raw — запасной.
+ * Адреса манифеста по приоритету: сначала raw-ветка (эталон: отдаёт файл как есть,
+ * без Jekyll-сборок и лишних редиректов), затем GitHub Pages (быстрый CDN —
+ * подхватится, когда сборка сайта завершится), запасной — GitHub API с Accept: raw.
  */
 export const MANIFEST_URLS: string[] = [
   ...(CUSTOM_MANIFEST_URL ? [CUSTOM_MANIFEST_URL] : []),
-  'https://scovildev.github.io/Hopify/update-server/latest.json',
   'https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/update-server/latest.json',
+  'https://scovildev.github.io/Hopify/update-server/latest.json',
   'https://api.github.com/repos/ScovilDev/Hopify/contents/update-server/latest.json?ref=arena/2944875f-hopify',
 ];
 
