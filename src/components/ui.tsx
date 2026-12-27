@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { Track } from '../lib/types';
+import { containsProfanity, explicitMarksOn } from '../lib/explicit';
 import { tagDef, type TagDef } from '../lib/tags';
 import type { TagId } from '../lib/types';
 
@@ -54,6 +55,16 @@ export function Equalizer({ playing }: { playing: boolean }) {
   return (
     <span className={`eq ${playing ? 'on' : ''}`} aria-hidden>
       <i /><i /><i /><i />
+    </span>
+  );
+}
+
+/** Кружок с «#» у треков с нецензурной лексикой (если включено в настройках). */
+export function ExplicitMark({ track }: { track: Track }) {
+  if (!explicitMarksOn() || !containsProfanity(track)) return null;
+  return (
+    <span className="explicit-badge" title="Содержит нецензурную лексику" aria-label="Содержит нецензурную лексику">
+      #
     </span>
   );
 }

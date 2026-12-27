@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { IslandState } from '../lib/islandBus';
 import { sendCommand } from '../lib/islandBus';
-import { Equalizer, Icon, TrackCover, fmtTime } from './ui';
+import { Equalizer, ExplicitMark, Icon, TrackCover, fmtTime } from './ui';
 
 /**
  * Dynamic Island: компактное состояние (обложка + эквалайзер + название),
@@ -27,6 +27,7 @@ export default function IslandView({ state, onCommand }: {
         {t
           ? <><div className="island-cover"><TrackCover track={t} size={open ? 44 : 30} /></div>
               <div className="island-title">{t.title}</div>
+              <ExplicitMark track={t} />
               <Equalizer playing={state.playing} /></>
           : <><img src="/icons/icon.png" width="30" height="30" className="island-logo" alt="" />
               <div className="island-title">Hopify</div>

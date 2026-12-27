@@ -1,5 +1,5 @@
 import { usePlayer } from '../player/PlayerContext';
-import { Equalizer, Icon, TrackCover, fmtTime } from './ui';
+import { Equalizer, ExplicitMark, Icon, TrackCover, fmtTime } from './ui';
 
 export default function PlayerBar() {
   const p = usePlayer();
@@ -12,7 +12,7 @@ export default function PlayerBar() {
       <div className="pb-track">
         {t ? <TrackCover track={t} size={56} /> : <img src="/icons/icon.png" className="cover" width="56" height="56" alt="Hopify" />}
         <div className="pb-meta">
-          <div className="pb-title">{t ? t.title : 'Выбери трек'}</div>
+          <div className="pb-title">{t ? t.title : 'Выбери трек'} {t && <ExplicitMark track={t} />}</div>
           <div className="pb-artist">{t ? t.artist : 'Hopify'}</div>
         </div>
         {t && p.playing && <Equalizer playing />}

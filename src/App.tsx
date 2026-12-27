@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { PlayerProvider, usePlayer } from './player/PlayerContext';
 import PlayerBar from './components/PlayerBar';
 import IslandView from './components/IslandView';
-import { Avatar, Equalizer, Icon, TagBadge, TrackCover, fmtDurationLabel, fmtTime } from './components/ui';
+import { Avatar, Equalizer, ExplicitMark, Icon, TagBadge, TrackCover, fmtDurationLabel, fmtTime } from './components/ui';
 import type { Account, DonationRequest, PlayRecord, Stats, TagId, Track } from './lib/types';
 import { emptyStats } from './lib/types';
 import {
@@ -16,6 +16,7 @@ import { backendEnabled, cloudSession, cloudSignIn, cloudSignOut, cloudSignUp, s
 import { APP_VERSION, formatVersion } from './lib/version';
 import { checkForUpdates, dismissVersion, dismissedVersion, fmtBytes, getUpdateState, startUpdater, stopUpdater, subscribeUpdates } from './lib/updater';
 import { discordClientId, discordEnabledPref, maybeSendPresence, setDiscordClientId, setDiscordEnabledPref } from './lib/discord';
+import { explicitMarksOn, setExplicitMarksOn } from './lib/explicit';
 import type { IslandCommand } from './lib/islandBus';
 
 type View = 'home' | 'search' | 'queue' | 'profile' | 'donate' | 'settings' | 'updates';
@@ -342,7 +343,7 @@ function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRe
         {player.current ? (
           <>
             <div className="hero-eyebrow"><Icon name="graphic_eq" size={18} /> сейчас играет</div>
-            <h1 className="hero-title">{player.current.title}</h1>
+            <h1 className="hero-title">{player.current.title} <ExplicitMark track={player.current} /></h1>
             <div className="hero-artist">{player.current.artist}</div>
             <div className="hero-progress-row">
               <div className="hero-pill">
@@ -411,7 +412,7 @@ function TrackCard({ track, onPlay, active, playing }: { track: Track; onPlay: (
   return (
     <div className={`track-card ${active ? 'active' : ''}`} onClick={onPlay}>
       <div className="card-cover"><TrackCover track={track} size={180} />{active && <Equalizer playing={!!playing} />}</div>
-      <div className="card-title">{track.title}</div>
+      <div className="card-title">{track.title} <ExplicitMark track={track} /></div>
       <div className="card-artist">{track.artist}</div>
     </div>
   );
@@ -426,7 +427,7 @@ export function TrackRow({ track, num, onPlay, active, playing, right, onRemove 
       <span className="row-num">{num ?? ''}</span>
       <button className="row-cover" onClick={onPlay}><TrackCover track={track} size={44} /></button>
       <div className="row-meta" onClick={onPlay}>
-        <div className="row-title">{track.title} {active && <Equalizer playing={!!playing} />}</div>
+        <div className="row-title">{track.title} <ExplicitMark track={track} /> {active && <Equalizer playing={!!playing} />}</div>
         <div className="row-artist">{track.artist} {track.album ? `· ${track.album}` : ''}</div>
       </div>
       <span className="row-lang">{isRussianTrack(track) ? 'RU' : (track.language || '').toUpperCase().slice(0, 2)}</span>
@@ -810,6 +811,16 @@ function DiscordCard() {
   );
 }
 
+function ExplicitToggle() {
+  const [on, setOn] = useState(() => explicitMarksOn());
+  return (
+    <label className="switch big">
+      <input type="checkbox" checked={on} onChange={e => { setOn(e.target.checked); setExplicitMarksOn(e.target.checked); }} />
+      Пометка «#» у треков с нецензурной лексикой
+    </label>
+  );
+}
+
 function SettingsView(props: ShellProps) {
   const themes: { id: Theme; label: string; desc: string; icon: string }[] = [
     { id: 'amoled', label: 'AMOLED', desc: 'Чистый чёрный, по умолчанию', icon: 'dark_mode' },
@@ -854,6 +865,7 @@ function SettingsView(props: ShellProps) {
 
       <section className="card">
         <h3><Icon name="science" />Музыкальный API</h3>
+        <ExplicitToggle />
         <label className="switch big"><input type="checkbox" checked={props.mock} onChange={e => props.setMock(e.target.checked)} />Принудительный мок-режим (демо-треки)</label>
         <p className="muted">Источник: zade-music-api-dun.vercel.app (search / trending / browse). Если API недоступен или поменял схему — клиент сам уходит в мок и показывает бейдж «мок-API» в шапке. Базовый URL меняется в .env: VITE_MUSIC_API_BASE.</p>
       </section>
