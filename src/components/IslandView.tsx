@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { IslandState } from '../lib/islandBus';
 import { sendCommand } from '../lib/islandBus';
 import { Equalizer, ExplicitMark, Icon, TrackCover, fmtTime } from './ui';
@@ -8,16 +8,69 @@ import { Equalizer, ExplicitMark, Icon, TrackCover, fmtTime } from './ui';
  * раскрытое — по ховеру/клику (артист, тайминг, Prev/Play/Next/Repeat, открыть Hopify).
  * Используется и в отдельном окне island.html, и как web-оверлей в главном окне.
  */
+function IslandMascot({ withBall }: { withBall: boolean }) {
+  return (
+    <svg viewBox="0 0 60 52" aria-hidden="true">
+      <rect x="10" y="2" width="40" height="8" rx="2" fill="#ffa15c" />
+      <rect x="6" y="10" width="48" height="22" fill="#f2833f" />
+      <rect x="0" y="20" width="8" height="10" fill="#f2833f" />
+      <rect x="52" y="20" width="8" height="10" fill="#f2833f" />
+      <rect x="6" y="30" width="48" height="4" fill="#dd6f31" />
+      <g className="m-eyes">
+        <rect x="16" y="16" width="5" height="8" fill="#191009" />
+        <rect x="39" y="16" width="5" height="8" fill="#191009" />
+      </g>
+      <rect x="10" y="34" width="7" height="12" fill="#dd6f31" />
+      <rect x="23" y="34" width="7" height="12" fill="#dd6f31" />
+      <rect x="36" y="34" width="7" height="12" fill="#dd6f31" />
+      <rect x="47" y="34" width="7" height="12" fill="#dd6f31" />
+      {withBall && <circle cx="56" cy="18" r="5" fill="#f4f9ff" />}
+    </svg>
+  );
+}
+
 export default function IslandView({ state, onCommand }: {
   state: IslandState;
   onCommand?: (c: import('../lib/islandBus').IslandCommand) => void;
 }) {
   const cmd = (c: import('../lib/islandBus').IslandCommand) => (onCommand ? onCommand(c) : sendCommand(c));
   const [open, setOpen] = useState(false);
+  // Маскот иногда заглядывает из-за острова: приветствие при старте, дальше — сам по таймеру
+  const [peeking, setPeeking] = useState(() => typeof location !== 'undefined' && location.hash.includes('peek'));
+  const [withBall, setWithBall] = useState(false);
+  const prevTrackId = useRef<string | null>(null);
+  useEffect(() => {
+    if (open) { setPeeking(false); return; }
+    let alive = true;
+    let t1 = 0, t2 = 0;
+    const schedule = () => { t1 = window.setTimeout(doPeek, 12000 + Math.random() * 20000); };
+    const doPeek = () => {
+      if (!alive) return;
+      setWithBall(Math.random() < 0.45);
+      setPeeking(true);
+      t2 = window.setTimeout(() => { if (alive) { setPeeking(false); schedule(); } }, 2400 + Math.random() * 1400);
+    };
+    const t0 = window.setTimeout(doPeek, 1600);
+    schedule();
+    return () => { alive = false; window.clearTimeout(t0); window.clearTimeout(t1); window.clearTimeout(t2); };
+  }, [open]);
+  // И выглядывает, когда начинается новый трек
+  useEffect(() => {
+    const id = state.track?.id || null;
+    const started = !!id && prevTrackId.current !== null && id !== prevTrackId.current && state.playing && !open;
+    prevTrackId.current = id;
+    if (!started) return;
+    setWithBall(Math.random() < 0.4);
+    setPeeking(true);
+    const t = window.setTimeout(() => setPeeking(false), 2600);
+    return () => window.clearTimeout(t);
+  }, [state.track?.id, state.playing, open]);
   const t = state.track;
   const pct = state.duration > 0 ? (state.position / state.duration) * 100 : 0;
 
   return (
+    <div className={`island-wrap ${peeking && !open ? 'peeking' : ''}`}>
+      <div className="island-mascot" aria-hidden="true"><IslandMascot withBall={withBall} /></div>
     <div
       className={`island ${open ? 'open' : ''}`}
       onMouseEnter={() => setOpen(true)}
@@ -71,6 +124,7 @@ export default function IslandView({ state, onCommand }: {
       ) : (
         <div className="island-hint">Включи музыку в Hopify — она появится здесь</div>
       ))}
+    </div>
     </div>
   );
 }

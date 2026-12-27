@@ -15,12 +15,20 @@
  * Бесплатный тариф Supabase (2026): 2 проекта, 500 МБ БД, 50 000 MAU, 1 ГБ файлов,
  * 5 ГБ egress. Нюанс: проект засыпает после недели без активности (будится одним
  * кликом в панели, данные не теряются) и нет автоматических бэкапов.
+ *
+ * Альтернатива без Supabase: собственный Hopify Sync (server/sync, VITE_SYNC_URL) —
+ * профиль пишется в KV-сервер, а будильник .github/workflows/keepalive.yml каждые
+ * 3 дня пингует /health, чтобы бесплатный хостинг не заснул раньше таймера.
  */
 import { loadDB } from './store';
 
 export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 export const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 export const backendEnabled = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+
+export const SYNC_URL = (import.meta.env.VITE_SYNC_URL as string | undefined)?.replace(/\/$/, '');
+/** Собственный sync-сервер Hopify (server/sync): профиль пишется туда без Supabase. */
+export const syncServerEnabled = Boolean(SYNC_URL);
 
 export async function supabaseRest<T>(path: string, init?: RequestInit, token?: string): Promise<T | null> {
   if (!backendEnabled) return null;
@@ -119,12 +127,23 @@ export async function cloudSyncProfile(p: Omit<CloudProfileRow, 'updated_at'>): 
 
 /** Синхронизировать текущий локальный профиль (сессионный, иначе первый). Ошибки наружу не бросает. */
 export async function syncCurrentLocalProfile(): Promise<boolean> {
-  if (!backendEnabled || !cloudSession()) return false;
   try {
     const db = loadDB();
     const acc = db.accounts.find(a => a.id === db.sessionId) || db.accounts[0];
     if (!acc) return false;
     const plays = (db.historyByAccount[acc.id] || []).filter(h => h.counted || h.completed).length;
+    if (syncServerEnabled) {
+      const res = await fetch(`${SYNC_URL}/kv/profile:${encodeURIComponent(acc.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: acc.id, nick: acc.nick, role: acc.role, donor_total: acc.donorTotal,
+          plays, avatar_seed: String(acc.avatarSeed), updated_at: new Date().toISOString(),
+        }),
+      });
+      return res.ok;
+    }
+    if (!backendEnabled || !cloudSession()) return false;
     const s = cloudSession()!;
     await cloudSyncProfile({
       id: s.user_id,
@@ -143,6 +162,16 @@ export async function syncCurrentLocalProfile(): Promise<boolean> {
 
 /** Прочитать свою облачную строку профиля (если таблица создана по supabase/schema.sql). */
 export async function cloudFetchProfile(): Promise<CloudProfileRow | null> {
+  if (syncServerEnabled) {
+    try {
+      const db = loadDB();
+      const acc = db.accounts.find(a => a.id === db.sessionId) || db.accounts[0];
+      if (!acc) return null;
+      const res = await fetch(`${SYNC_URL}/kv/profile:${encodeURIComponent(acc.id)}`);
+      if (!res.ok) return null;
+      return (await res.json()) as CloudProfileRow;
+    } catch { return null; }
+  }
   const s = cloudSession();
   if (!s) return null;
   const rows = await supabaseRest<CloudProfileRow[]>(`profiles?id=eq.${s.user_id}&select=*`, undefined, s.access_token);

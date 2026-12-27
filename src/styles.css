@@ -538,3 +538,16 @@ a.filled-btn, a.tonal-btn { text-decoration: none; display: inline-flex; align-i
 .bg-slider-lab b { margin-left: auto; color: var(--primary); font-variant-numeric: tabular-nums; }
 .bg-slider input[type="range"] { width: 100%; }
 .field-label { font-weight: 650; font-size: 14px; margin: 18px 0 9px; }
+
+/* ── Снег на интерфейсе + маскот ── */
+.snow-canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 650; }
+.island-wrap { position: relative; }
+.island { position: relative; z-index: 2; transition: border-radius .38s var(--motion-emphasized), padding .38s var(--motion-emphasized), transform .5s cubic-bezier(.34,1.56,.64,1); }
+.island-wrap.peeking .island { transform: translateY(40px); }
+.island-mascot { position: absolute; left: 22px; top: 0; width: 58px; z-index: 1; transform: translateY(24px); opacity: 0; transition: transform .5s cubic-bezier(.34,1.56,.64,1), opacity .25s ease; pointer-events: none; }
+.island-wrap.peeking .island-mascot { transform: translateY(-2px); opacity: 1; }
+.island-wrap.peeking .island-mascot svg { animation: mascotBob 1.8s ease-in-out infinite; }
+@keyframes mascotBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+.island-mascot svg { display: block; width: 100%; height: auto; overflow: visible; }
+.island-mascot .m-eyes { transform-box: fill-box; transform-origin: center; animation: mascotBlink 4.4s infinite; }
+@keyframes mascotBlink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }

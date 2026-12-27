@@ -844,7 +844,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   // Прозрачность WebView2 включается патчем в vendor/webview.h по этой переменной окружения.
   SetEnvironmentVariableW(L"HOPIFY_ISLAND_WINDOW", L"1");
   webview_t island = webview_create(0, nullptr);
-  SetEnvironmentVariableW(L"HOPIFY_ISLAND_WINDOW", nullptr);
+  // Переменную НЕ сбрасываем: контроллер WebView2 создаётся асинхронно и читает её позже.
+  // Главное окно к этому моменту уже создано и патч вендора на него не действует.
   if (island) {
     webview_bind(island, "desktop_cmd", onIslandCmd, island);
     HWND ih = static_cast<HWND>(webview_get_window(island));

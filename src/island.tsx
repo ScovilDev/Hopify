@@ -42,9 +42,23 @@ function IslandApp() {
       const el = document.querySelector('.island');
       if (el) {
         const r = el.getBoundingClientRect();
-        const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+        let rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
         const pad = 6; // чуть места под тень пилюли
-        const msg = `region:${r.left - pad},${r.top - pad},${r.width + pad * 2},${r.height + pad * 2},${rad}`;
+        let x0 = r.left - pad, y0 = r.top - pad, x1 = r.right + pad, y1 = r.bottom + pad;
+        // Маскот заглядывает из-за острова: регион расширяем до его зоны над пилюлей
+        const mel = document.querySelector('.island-mascot');
+        if (mel) {
+          const mop = parseFloat(getComputedStyle(mel).opacity || '0');
+          if (mop > 0.05) {
+            const m = mel.getBoundingClientRect();
+            if (m.height > 0 && m.top < y0) {
+              x0 = Math.min(x0, m.left - pad); y0 = Math.min(y0, m.top - pad);
+              x1 = Math.max(x1, m.right + pad); y1 = Math.max(y1, m.bottom + pad);
+              rad = Math.min(rad, 16);
+            }
+          }
+        }
+        const msg = `region:${x0},${y0},${x1 - x0},${y1 - y0},${rad}`;
         if (msg !== last) { last = msg; cmd(msg); }
       }
       raf = requestAnimationFrame(tick);

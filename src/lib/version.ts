@@ -1,9 +1,9 @@
 /**
- * Версия приложения. С 1.1.0 релизы идут как Beta 1.x.x.
+ * Версия приложения. Ветка 1.1.x шла бетами (1.1.0-beta.N), с 1.2.0 — стабильные релизы.
  * При выпуске: бампни APP_VERSION здесь (и "version" в package.json),
  * пересобери, обнови update-server/latest.json (версия, размеры, чейнджлог).
  */
-export const APP_VERSION = '1.1.0-beta.8';
+export const APP_VERSION = '1.2.0';
 
 /** Человеческая подпись: '1.1.0-beta' -> 'Beta 1.1.0', '1.1.0-beta.2' -> 'Beta 1.1.0.2' */
 export function formatVersion(v: string): string {

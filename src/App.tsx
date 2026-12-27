@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { PlayerProvider, usePlayer } from './player/PlayerContext';
 import PlayerBar from './components/PlayerBar';
+import SnowOverlay, { WinterCard } from './components/SnowOverlay';
 import IslandView from './components/IslandView';
 import { Avatar, Equalizer, ExplicitMark, Icon, TagBadge, TrackCover, fmtDurationLabel, fmtTime } from './components/ui';
 import type { Account, DonationRequest, PlayRecord, Stats, TagId, Track } from './lib/types';
@@ -12,7 +13,7 @@ import {
 import { allTagsOf, TAG_DEFS, tagDef } from './lib/tags';
 import { getBrowse, getTrending, isMockForced, searchTracks, setMockForced, usingMock } from './lib/musicApi';
 import { isRussianTrack, isVibeTrack } from './lib/recommendations';
-import { backendEnabled, cloudSession, cloudSignIn, cloudSignOut, cloudSignUp, syncCurrentLocalProfile } from './lib/backend';
+import { backendEnabled, cloudSession, cloudSignIn, cloudSignOut, cloudSignUp, syncCurrentLocalProfile, syncServerEnabled, SYNC_URL } from './lib/backend';
 import { APP_VERSION, formatVersion } from './lib/version';
 import { applyOta, checkForUpdates, dismissVersion, dismissedVersion, ensureOtaDownload, fmtBytes, getOtaState, getUpdateState, handleNativeOta, otaKind, otaPostponed, postponeOta, resetOta, startUpdater, stopUpdater, subscribeOta, subscribeUpdates } from './lib/updater';
 import { discordClientId, discordEnabledPref, maybeSendPresence, setDiscordClientId, setDiscordEnabledPref } from './lib/discord';
@@ -319,6 +320,7 @@ function Shell(props: ShellProps) {
           onRegister={() => setAuthOpen(true)}
         />
       )}
+      <SnowOverlay />
       {toast && <div className="toast"><Icon name="check_circle" filled size={19} />{toast}</div>}
     </div>
   );
@@ -640,14 +642,36 @@ function CloudCard() {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
 
+  if (syncServerEnabled && !backendEnabled) {
+    const doSyncOwn = async () => {
+      setBusy(true); setStatus('');
+      try {
+        const ok = await syncCurrentLocalProfile();
+        setStatus(ok ? 'Профиль синхронизирован со своим сервером ✅' : 'Ошибка: сервер не принял профиль (проверь, что Hopify Sync запущен)');
+      } catch (e: any) { setStatus(`Ошибка: ${e?.message || e}`); }
+      finally { setBusy(false); }
+    };
+    return (
+      <>
+        <p className="muted">Подключён <b>свой сервер Hopify Sync</b>: <code>{SYNC_URL}</code>. Профиль заливается туда при создании/смене локального профиля и по кнопке ниже. Бесплатные хостинги засыпают после недели тишины — будильник `.github/workflows/keepalive.yml` пингует сервер каждые 3 дня (задай Variables → SYNC_URL, см. server/sync/README.md).</p>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button className="tonal-btn" onClick={() => void doSyncOwn()} disabled={busy}><Icon name="cloud_sync" size={18} />Синхронизировать профиль</button>
+        </div>
+        {status && <p className="muted">{status}</p>}
+      </>
+    );
+  }
+
   if (!backendEnabled) {
     return (
       <p className="muted">
         Не подключено: профили живут только на этом устройстве. Чтобы пользователи хранились на бесплатном
-        приватном сервере: создай проект на <b>supabase.com</b> (Free: 500 МБ БД, 50 000 пользователей/мес,
-        таблица защищена RLS — каждый видит только себя), выполни SQL из <code>supabase/schema.sql</code>,
-        впиши в <code>.env</code> <code>VITE_SUPABASE_URL</code> и <code>VITE_SUPABASE_ANON_KEY</code> и пересобери.
-        Нюанс бесплатного тарифа: проект засыпает после недели без активности — будится одним кликом в панели.
+        приватном сервере, есть два пути:
+        <br />1) <b>Свой сервер Hopify Sync</b> (код в <code>server/sync</code>, запускается одной командой) —
+        впиши в <code>.env</code> <code>VITE_SYNC_URL</code> и пересобери. Будильник от сна зашит в GitHub Actions.
+        <br />2) <b>Supabase</b>: создай проект на <b>supabase.com</b> (Free: 500 МБ БД, 50 000 пользователей/мес,
+        таблица защищена RLS), выполни SQL из <code>supabase/schema.sql</code>, впиши <code>VITE_SUPABASE_URL</code>
+        и <code>VITE_SUPABASE_ANON_KEY</code> и пересобери. Нюанс: проект засыпает после недели без активности.
       </p>
     );
   }
@@ -850,6 +874,7 @@ function SettingsView(props: ShellProps) {
 
       <BgCustomCard />
       <BgMusicCard />
+      <WinterCard />
 
       <section className="card">
         <h3><Icon name="picture_in_picture_alt" />Dynamic Island</h3>

@@ -1,0 +1,27 @@
+name: Hopify keep-alive alarm
+
+# Будильник от 7-дневного сна бесплатных серверов: каждые 3 дня дёргаем /health,
+# чтобы сервер не успевал заснуть. Настройка: Settings → Secrets and variables →
+# Actions → Variables → SYNC_URL = https://твой-сервер:8787/health
+# Внимание: GitHub запускает расписания только с default-ветки (main).
+on:
+  schedule:
+    - cron: '23 3 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping Hopify Sync
+        env:
+          SYNC_URL: ${{ vars.SYNC_URL }}
+        run: |
+          if [ -z "$SYNC_URL" ]; then
+            echo "SYNC_URL не задан в repo Variables — будильник пропускает."
+            exit 0
+          fi
+          echo "Ping: $SYNC_URL"
+          curl -fsS --retry 2 --retry-delay 10 --max-time 40 "$SYNC_URL" \
+            || echo "Сервер не ответил (спит или адрес неверный) — не фатально, следующий пинг через 3 дня."
