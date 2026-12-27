@@ -16,7 +16,7 @@ export interface UpdateManifest {
   sizeDesktop?: number;
   sizePortable?: number;
   changelog: string[];
-  downloads: { desktop: string; portable: string };
+  downloads: { desktop: string; portable: string; desktopExe?: string };
 }
 
 export type UpdateStatus = 'idle' | 'checking' | 'available' | 'latest' | 'error';
@@ -136,4 +136,100 @@ export function fmtBytes(n?: number): string {
   if (!n || n <= 0) return '—';
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} КБ`;
   return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} МБ`;
+}
+
+
+/* ───────────────── Автообновление (скачать → перезапуск → применить) ───────────────── */
+
+export type OtaPhase = 'idle' | 'downloading' | 'ready' | 'applying' | 'error';
+export interface OtaState {
+  phase: OtaPhase;
+  pct: number;
+  error: string | null;
+  version: string | null;
+}
+
+let ota: OtaState = { phase: 'idle', pct: 0, error: null, version: null };
+const otaListeners = new Set<() => void>();
+let otaPostponedFor: string | null = null;
+
+function setOta(patch: Partial<OtaState>) {
+  ota = { ...ota, ...patch };
+  otaListeners.forEach(l => l());
+}
+export function getOtaState(): OtaState { return ota; }
+export function subscribeOta(fn: () => void): () => void {
+  otaListeners.add(fn);
+  return () => { otaListeners.delete(fn); };
+}
+export function otaPostponed(): boolean {
+  return otaPostponedFor !== null && otaPostponedFor === ota.version;
+}
+export function postponeOta() { otaPostponedFor = ota.version; setOta({}); }
+export function resetOta() {
+  otaPostponedFor = null;
+  setOta({ phase: 'idle', pct: 0, error: null, version: null });
+}
+
+/** Чем обновляемся: native — десктоп-хост (bind ota_update), portable — Bun-сервер, manual — только ссылки. */
+export function otaKind(): 'native' | 'portable' | 'manual' {
+  const w = window as any;
+  if (typeof w.ota_update === 'function') return 'native';
+  if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') return 'portable';
+  return 'manual';
+}
+
+/** События от нативного хоста (window.__hopifyOta('progress'|'done'|'error', val)). */
+export function handleNativeOta(kind: string, val: unknown) {
+  if (kind === 'progress') setOta({ phase: 'downloading', pct: Number(val) || 0 });
+  else if (kind === 'done') setOta({ phase: 'ready', pct: 100, error: null });
+  else if (kind === 'error') setOta({ phase: 'error', error: String(val || 'ошибка загрузки') });
+}
+
+async function portableDownload(url: string) {
+  try {
+    const res = await fetch('/api-update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    for (;;) {
+      const st = await (await fetch('/api-update-progress', { cache: 'no-store' })).json();
+      if (st.state === 'downloaded') { setOta({ phase: 'ready', pct: 100, error: null }); return; }
+      if (st.state === 'error') { setOta({ phase: 'error', error: st.error || 'ошибка загрузки' }); return; }
+      setOta({ phase: 'downloading', pct: Number(st.pct) || 0 });
+      await new Promise(r => setTimeout(r, 500));
+    }
+  } catch (e: any) {
+    setOta({ phase: 'error', error: e?.message || String(e) });
+  }
+}
+
+/** Скачать обновление в фоне (один раз на версию). */
+export function ensureOtaDownload(m: UpdateManifest) {
+  const kind = otaKind();
+  if (kind === 'manual') return;
+  if (ota.version === m.version && (ota.phase === 'downloading' || ota.phase === 'ready' || ota.phase === 'applying')) return;
+  const url = kind === 'native' ? m.downloads.desktopExe : m.downloads.portable;
+  if (!url) return;
+  setOta({ phase: 'downloading', pct: 0, error: null, version: m.version });
+  if (kind === 'native') {
+    (window as any).ota_update(`download|${encodeURIComponent(url)}`);
+  } else {
+    void portableDownload(url);
+  }
+}
+
+/** Применить скачанное: перезапуск с новым exe. */
+export function applyOta() {
+  if (ota.phase === 'applying') return;
+  setOta({ phase: 'applying', pct: 100, error: null });
+  const kind = otaKind();
+  if (kind === 'native') {
+    (window as any).ota_update('apply');
+  } else if (kind === 'portable') {
+    // Сервер сейчас упадёт и поднимется уже новым — ответ можно не ждать
+    void fetch('/api-update-apply', { method: 'POST' }).catch(() => {});
+  }
 }

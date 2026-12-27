@@ -1,15 +1,18 @@
 {
-  "version": "1.1.0-beta.3",
+  "version": "1.1.0-beta.4",
   "channel": "beta",
   "publishedAt": "2026-12-27",
-  "sizeDesktop": 12993525,
-  "sizePortable": 95728000,
+  "sizeDesktop": 13003938,
+  "sizePortable": 95730528,
+  "sizeExe": 13591029,
   "changelog": [
-    "Пометка «#» в кружке у треков с нецензурной лексикой (из beta.2)",
-    "Починили систему обновлений: таймаут проверки 8 секунд и три запасных адреса сервера обновлений — проверка больше не может зависнуть молча"
+    "Настоящее автообновление: приложение само скачивает новую версию, перезапускается и применяет её (десктоп — замена exe на лету, портативная — через помощника, кнопка «Отложить» останавливает перезапуск)",
+    "Пометка «#» у треков с матом (из beta.2)",
+    "Починенный апдейтер с таймаутом и запасными адресами (из beta.3)"
   ],
   "downloads": {
     "desktop": "https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-Desktop.zip",
-    "portable": "https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-portable.zip"
+    "portable": "https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify-portable.zip",
+    "desktopExe": "https://raw.githubusercontent.com/ScovilDev/Hopify/arena/2944875f-hopify/releases/Hopify.exe"
   }
 }

@@ -14,7 +14,7 @@ import { getBrowse, getTrending, isMockForced, searchTracks, setMockForced, usin
 import { hasTaste, rankPopular, rankSimilar, recommendationQueries, isRussianTrack, isVibeTrack } from './lib/recommendations';
 import { backendEnabled, cloudSession, cloudSignIn, cloudSignOut, cloudSignUp, syncCurrentLocalProfile } from './lib/backend';
 import { APP_VERSION, formatVersion } from './lib/version';
-import { checkForUpdates, dismissVersion, dismissedVersion, fmtBytes, getUpdateState, startUpdater, stopUpdater, subscribeUpdates } from './lib/updater';
+import { applyOta, checkForUpdates, dismissVersion, dismissedVersion, ensureOtaDownload, fmtBytes, getOtaState, getUpdateState, handleNativeOta, otaKind, otaPostponed, postponeOta, resetOta, startUpdater, stopUpdater, subscribeOta, subscribeUpdates } from './lib/updater';
 import { discordClientId, discordEnabledPref, maybeSendPresence, setDiscordClientId, setDiscordEnabledPref } from './lib/discord';
 import { explicitMarksOn, setExplicitMarksOn } from './lib/explicit';
 import type { IslandCommand } from './lib/islandBus';
@@ -136,6 +136,24 @@ function Shell(props: ShellProps) {
   }, [updateState.status, updateState.manifest?.version]);
   const updateDot = updateState.status === 'available' && !!updateState.manifest &&
     updateState.manifest.version !== dismissedVer;
+
+  // Автообновление: фоновая загрузка апдейта и перезапуск с применением
+  const otaState = useSyncExternalStore(subscribeOta, getOtaState);
+  useEffect(() => {
+    (window as any).__hopifyOta = (kind: string, val: unknown) => handleNativeOta(kind, val);
+  }, []);
+  useEffect(() => {
+    if (updateState.status === 'available' && updateState.manifest) {
+      ensureOtaDownload(updateState.manifest);
+    }
+  }, [updateState.status, updateState.manifest?.version]);
+  useEffect(() => {
+    if (otaState.phase !== 'ready') return;
+    showToast('Обновление скачано — перезапуск и применение через 5 секунд…');
+    const t = setTimeout(() => { if (!otaPostponed()) applyOta(); }, 5000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [otaState.phase, otaState.version]);
 
   // Discord Rich Presence: что слушаем и прогресс трека (троттлинг внутри discord.ts)
   useEffect(() => {
@@ -715,6 +733,7 @@ function CloudCard() {
 /* ---------------- Обновления ---------------- */
 function UpdatesView({ onDismiss }: { onDismiss: (v: string) => void }) {
   const st = useSyncExternalStore(subscribeUpdates, getUpdateState);
+  const ota = useSyncExternalStore(subscribeOta, getOtaState);
   const [, force] = useState(0);
   useEffect(() => {
     const id = setInterval(() => force(x => x + 1), 1000); // живой «N сек назад»
@@ -772,6 +791,30 @@ function UpdatesView({ onDismiss }: { onDismiss: (v: string) => void }) {
           <ul className="upd-list">
             {m.changelog.map((c, i) => <li key={i}>{c}</li>)}
           </ul>
+          {otaKind() !== 'manual' && ota.phase === 'downloading' && (
+            <div style={{ margin: '12px 0' }}>
+              <p className="muted">Скачиваем обновление автоматически… {ota.pct}%</p>
+              <div className="upd-progress"><i style={{ width: `${Math.min(100, ota.pct)}%` }} /></div>
+            </div>
+          )}
+          {otaKind() !== 'manual' && ota.phase === 'ready' && (
+            <div style={{ margin: '12px 0' }}>
+              <p className="muted">Обновление скачано. Приложение само перезапустится и применит его через несколько секунд{otaPostponed() ? ' — но вы отложили перезапуск, жмите кнопку ниже, когда удобно' : ''}.</p>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button className="filled-btn" onClick={() => applyOta()}><Icon name="restart_alt" size={18} />Перезапустить и обновить сейчас</button>
+                <button className="tonal-btn" onClick={() => postponeOta()}>Отложить</button>
+              </div>
+            </div>
+          )}
+          {otaKind() !== 'manual' && ota.phase === 'applying' && (
+            <p className="muted">Применяем обновление — приложение перезапускается…</p>
+          )}
+          {otaKind() !== 'manual' && ota.phase === 'error' && (
+            <div style={{ margin: '12px 0' }}>
+              <p className="muted">Не удалось скачать обновление автоматически ({ota.error}). Можно скачать вручную ниже или повторить:</p>
+              <button className="tonal-btn" onClick={() => { resetOta(); ensureOtaDownload(m); }}><Icon name="refresh" size={18} />Повторить загрузку</button>
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <a className="filled-btn" href={m.downloads.desktop} target="_blank" rel="noreferrer">
               <Icon name="download" size={18} />Скачать десктопную ({fmtBytes(m.sizeDesktop)})
@@ -781,7 +824,7 @@ function UpdatesView({ onDismiss }: { onDismiss: (v: string) => void }) {
             </a>
             <button className="text-btn" onClick={() => onDismiss(m.version)}>Напомнить позже</button>
           </div>
-          <p className="muted">Скачай архив, распакуй в новую папку и запусти Hopify.exe — профиль, история и настройки подтянутся с этого устройства автоматически (localStorage тот же).</p>
+          <p className="muted">В десктопной и портативной сборках обновление скачивается само (кнопки выше — запасной вариант ручной загрузки).</p>
         </section>
       )}
     </div>

@@ -512,6 +512,126 @@ static void onDiscordPresence(const char *seq, const char *req, void *arg) {
   webview_return(w, seq, 0, "null");
 }
 
+static std::wstring exePathW() {
+  wchar_t buf[MAX_PATH] = {};
+  GetModuleFileNameW(nullptr, buf, MAX_PATH);
+  return buf;
+}
+
+// ── Автообновление: скачать новый exe рядом, заменить себя и перезапуститься ──────
+static webview_t g_mainWebview = nullptr;
+static std::wstring g_otaNewPath;
+
+static void otaEval(const char *kind, const std::string &val) {
+  if (!g_mainWebview) return;
+  std::string js = "window.__hopifyOta && window.__hopifyOta('" + std::string(kind) + "', " + val + ")";
+  webview_eval(g_mainWebview, js.c_str());
+}
+static void otaError(const std::string &msg) {
+  otaEval("error", "\"" + jsonEscape(msg) + "\"");
+}
+
+static void otaDownloadThread(std::string url) {
+  std::wstring dest;
+  {
+    std::wstring self = exePathW();
+    dest = self + L".new";
+  }
+  auto fail = [&](const char *m) { DeleteFileW(dest.c_str()); otaError(m); };
+  // разбираем URL
+  bool secure = url.rfind("https://", 0) == 0;
+  size_t hostBeg = url.find("://");
+  if (hostBeg == std::string::npos) { fail("неверный URL обновления"); return; }
+  hostBeg += 3;
+  size_t pathBeg = url.find('/', hostBeg);
+  std::string host = url.substr(hostBeg, (pathBeg == std::string::npos ? url.size() : pathBeg) - hostBeg);
+  std::string path = pathBeg == std::string::npos ? "/" : url.substr(pathBeg);
+  INTERNET_PORT port = secure ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT;
+  std::string hostName = host;
+  auto colon = host.find(':');
+  if (colon != std::string::npos) { port = (INTERNET_PORT)atoi(host.c_str() + colon + 1); hostName = host.substr(0, colon); }
+  auto toWide = [](const std::string &str) { std::wstring w; for (char ch : str) w += (wchar_t)(unsigned char)ch; return w; };
+
+  HINTERNET hSession = WinHttpOpen(L"Hopify/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!hSession) { fail("WinHttpOpen не удался"); return; }
+  WinHttpSetTimeouts(hSession, 10000, 10000, 15000, 60000);
+  HINTERNET hConnect = WinHttpConnect(hSession, toWide(hostName).c_str(), port, 0);
+  HINTERNET hReq = hConnect ? WinHttpOpenRequest(hConnect, L"GET", toWide(path).c_str(), nullptr, WINHTTP_NO_REFERER,
+                                                  WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+  if (!hReq) { if (hConnect) WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); fail("нет соединения с сервером обновлений"); return; }
+  WinHttpAddRequestHeaders(hReq, L"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", -1, WINHTTP_ADDREQ_FLAG_ADD);
+  if (!WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(hReq, nullptr)) {
+    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); fail("сервер обновлений не ответил"); return;
+  }
+  DWORD code = 0, codeLen = sizeof(code);
+  WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &codeLen, nullptr);
+  DWORD total = 0, totalLen = sizeof(total);
+  WinHttpQueryHeaders(hReq, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &total, &totalLen, nullptr);
+
+  HANDLE hf = CreateFileW(dest.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (hf == INVALID_HANDLE_VALUE) {
+    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); fail("не удалось создать файл обновления"); return;
+  }
+  uint64_t done = 0;
+  int lastPct = -1;
+  bool ok = true;
+  DWORD avail = 0;
+  while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+    std::vector<char> buf(avail);
+    DWORD readn = 0;
+    if (!WinHttpReadData(hReq, buf.data(), avail, &readn) || readn == 0) { ok = false; break; }
+    DWORD wrote = 0;
+    if (!WriteFile(hf, buf.data(), readn, &wrote, nullptr) || wrote != readn) { ok = false; break; }
+    done += readn;
+    int pct = total ? (int)(done * 100 / total) : (int)(done / 1024);
+    if (pct != lastPct && pct >= 0 && pct <= 100) { lastPct = pct; otaEval("progress", std::to_string(pct)); }
+  }
+  CloseHandle(hf);
+  WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+  if (!ok || code < 200 || code >= 300 || done < 1024 * 1024) { fail("скачивание обновления оборвалось"); return; }
+  g_otaNewPath = dest;
+  otaEval("done", "0");
+}
+
+static void otaApply(webview_t w) {
+  if (g_otaNewPath.empty()) { otaError("обновление ещё не скачано"); return; }
+  std::wstring exe = exePathW();
+  std::wstring oldPath = exe + L".old";
+  // запущенный exe Windows позволяет переименовать (но не перезаписать)
+  if (!MoveFileExW(exe.c_str(), oldPath.c_str(), MOVEFILE_REPLACE_EXISTING)) { otaError("не удалось освободить текущий exe"); return; }
+  if (!CopyFileW(g_otaNewPath.c_str(), exe.c_str(), FALSE)) {
+    MoveFileExW(oldPath.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING);
+    otaError("не удалось записать новый exe");
+    return;
+  }
+  DeleteFileW(g_otaNewPath.c_str());
+  g_otaNewPath.clear();
+  std::wstring cmd = L"\"" + exe + L"\"";
+  STARTUPINFOW si{}; PROCESS_INFORMATION pi{};
+  if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+  webview_terminate(w);
+}
+
+// JS -> host: ota_update("download|<url>") / ota_update("apply")
+static void onOtaUpdate(const char *seq, const char *req, void *arg) {
+  auto *w = static_cast<webview_t>(arg);
+  g_mainWebview = w;
+  std::string r = req ? req : "";
+  auto pos = r.find("download|");
+  if (pos != std::string::npos) {
+    std::string enc = r.substr(pos + 9);
+    auto qend = enc.find('"');
+    if (qend != std::string::npos) enc = enc.substr(0, qend);
+    std::thread(otaDownloadThread, urlDecode(enc)).detach();
+  } else if (r.find("apply") != std::string::npos) {
+    otaApply(w);
+  }
+  webview_return(w, seq, 0, "null");
+}
+
 static void serveConn(SOCKET c) {
   std::string req;
   char buf[4096];
@@ -644,6 +764,13 @@ static bool startHttpServer(const std::string &webDir) {
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
+  // После автообновления мог остаться предыдущий exe — убираем и его, и недокачанный .new
+  {
+    std::wstring self = exePathW();
+    DeleteFileW((self + L".old").c_str());
+    DeleteFileW((self + L".new").c_str());
+  }
+
   std::string indexHtml, webDir;
   if (!extractAssets(exePath(), indexHtml, webDir)) {
     die("Не удалось распаковать встроенные файлы Hopify.\n"
@@ -664,6 +791,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
   webview_bind(w, "desktop_cmd", onDesktopCmd, w);
   webview_bind(w, "discord_presence", onDiscordPresence, w);
+  webview_bind(w, "ota_update", onOtaUpdate, w);
   webview_bind(w, "check_war_thunder", onCheckWarThunder, w);
 
   if (!startHttpServer(webDir)) {
