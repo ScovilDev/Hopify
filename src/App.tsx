@@ -11,12 +11,14 @@ import {
 } from './lib/store';
 import { allTagsOf, TAG_DEFS, tagDef } from './lib/tags';
 import { getBrowse, getTrending, isMockForced, searchTracks, setMockForced, usingMock } from './lib/musicApi';
-import { hasTaste, rankPopular, rankSimilar, recommendationQueries, isRussianTrack, isVibeTrack } from './lib/recommendations';
+import { isRussianTrack, isVibeTrack } from './lib/recommendations';
 import { backendEnabled, cloudSession, cloudSignIn, cloudSignOut, cloudSignUp, syncCurrentLocalProfile } from './lib/backend';
 import { APP_VERSION, formatVersion } from './lib/version';
 import { applyOta, checkForUpdates, dismissVersion, dismissedVersion, ensureOtaDownload, fmtBytes, getOtaState, getUpdateState, handleNativeOta, otaKind, otaPostponed, postponeOta, resetOta, startUpdater, stopUpdater, subscribeOta, subscribeUpdates } from './lib/updater';
 import { discordClientId, discordEnabledPref, maybeSendPresence, setDiscordClientId, setDiscordEnabledPref } from './lib/discord';
 import { explicitMarksOn, setExplicitMarksOn } from './lib/explicit';
+import { BG_TRACKS, bgEnabledPref, bgTrackPref, bgVolumePref, bgDuckPref, initBgMusic, onMainPlayingChange, setBgEnabled, setBgTrack, setBgVolume, setBgDuckMode, type BgDuckMode, type BgTrackId } from './lib/bgMusic';
+import { BG_PRESETS, applyBgCustom, clearBgImage, getBgImage, loadBgCustom, resetBgCustom, saveBgCustom, setBgImageFromFile, type BgCustomState, type BgPresetId } from './lib/bgCustom';
 import type { IslandCommand } from './lib/islandBus';
 
 type View = 'home' | 'search' | 'queue' | 'profile' | 'donate' | 'settings' | 'updates';
@@ -163,6 +165,10 @@ function Shell(props: ShellProps) {
     });
   }, [player.current, player.playing, player.position, player.duration]);
 
+  // Кастомный фон + фоновая музыка: старт при входе, приглушение за основным треком
+  useEffect(() => { applyBgCustom(); initBgMusic(); }, []);
+  useEffect(() => { onMainPlayingChange(player.playing); }, [player.playing]);
+
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(null), 3200); };
   (window as any).__hopifyToast = showToast;
 
@@ -282,7 +288,7 @@ function Shell(props: ShellProps) {
       </header>
 
       <main className="main">
-        {view === 'home' && <HomeView goSearch={() => setView('search')} history={props.history} />}
+        {view === 'home' && <HomeView goSearch={() => setView('search')} />}
         {view === 'search' && <SearchView db={props.db} refresh={props.refresh} />}
         {view === 'queue' && <QueueView />}
         {view === 'profile' && <ProfileView {...props} openAuth={() => setAuthOpen(true)} showToast={showToast} />}
@@ -319,42 +325,21 @@ function Shell(props: ShellProps) {
 }
 
 /* ---------------- Главная ---------------- */
-function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRecord[] }) {
+function HomeView({ goSearch }: { goSearch: () => void }) {
   const player = usePlayer();
   const [trending, setTrending] = useState<Track[]>([]);
-  const [similar, setSimilar] = useState<Track[]>([]);
   const [loading, setLoading] = useState(true);
-
-  const personalized = hasTaste(history);
 
   useEffect(() => {
     let alive = true;
-    (async () => {
-      setLoading(true);
-      const trend = await getTrending(24).catch(() => []);
-      if (!alive) return;
-      setTrending(trend);
-      if (personalized) {
-        // «Похожее на то, что ты слушаешь»: запросы строятся из вкуса, результат ранжируется движком
-        const queries = recommendationQueries(history, player.current || undefined);
-        const pool: Track[] = [...trend];
-        for (const q of queries) { try { pool.push(...await searchTracks(q, 15)); } catch { /* noop */ } }
-        if (alive) setSimilar(rankSimilar(pool, history, 12));
-      } else {
-        // Новичок без истории: наверху — популярный чарт в порядке API (никакого случайного поиска)
-        if (alive) setSimilar(rankPopular(trend, history, 12));
-      }
-      setLoading(false);
-    })();
+    getTrending(24)
+      .then(t => { if (alive) setTrending(t); })
+      .catch(() => {})
+      .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const playFrom = (list: Track[], t: Track) => player.playTrack(t, list);
-  // Чарт ниже верхнего блока: у персоналки — весь с #1, у новичка — остаток чарта без дублей наверху
-  const topIds = new Set(similar.map(t => t.id));
-  const chartRest = personalized ? trending : trending.filter(t => !topIds.has(t.id));
-  const chartOffset = personalized ? 0 : trending.length - chartRest.length;
 
   return (
     <div className="view fade">
@@ -386,38 +371,22 @@ function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRe
           <>
             <div className="hero-eyebrow"><Icon name="graphic_eq" size={18} /> музыкальный плеер · material 3</div>
             <h1 className="hero-title">С возвращением<br />в Hopify</h1>
-            <p className="hero-sub">{personalized
-              ? 'Рекомендации строятся из твоей истории: артисты, язык, вайб и дослушивание.'
-              : 'Главные хиты сейчас — популярные треки из чарта. Послушай несколько песен, и подборка станет персональной.'}</p>
+            <p className="hero-sub">Главные хиты сейчас — в чарте ниже. Нажми на трек, чтобы послушать.</p>
             <div className="hero-progress-row">
               <button className="filled-btn big-link" onClick={goSearch}><Icon name="search" size={19} />Найти музыку</button>
-              {similar[0] && (
-                <button className="hero-toggle" onClick={() => playFrom(similar, similar[0])} title="Играть похожее"><Icon name="play_arrow" filled size={30} /></button>
-              )}
             </div>
           </>
         )}
       </section>
 
-      {loading && <div className="loading"><span className="spinner" />Собираем твою подборку…</div>}
+      {loading && <div className="loading"><span className="spinner" />Загружаем чарт…</div>}
 
-      {!loading && similar.length > 0 && (
-        <section>
-          <h2 className="sec-title">{personalized
-            ? <><Icon name="auto_awesome" filled />Похожее на то, что ты слушаешь</>
-            : <><Icon name="whatshot" filled />Популярное сейчас</>}</h2>
-          <div className="track-grid">
-            {similar.map(t => <TrackCard key={t.id} track={t} onPlay={() => playFrom(similar, t)} active={player.current?.id === t.id} playing={player.playing} />)}
-          </div>
-        </section>
-      )}
-
-      {chartRest.length > 0 && (
+      {!loading && trending.length > 0 && (
         <section>
           <h2 className="sec-title"><Icon name="trending_up" filled />Сейчас в тренде</h2>
           <div className="track-list">
-            {chartRest.map((t, i) => (
-              <TrackRow key={t.id} track={t} num={i + 1 + chartOffset}
+            {trending.map((t, i) => (
+              <TrackRow key={t.id} track={t} num={i + 1}
                 onPlay={() => playFrom(trending, t)} active={player.current?.id === t.id} playing={player.playing} />
             ))}
           </div>
@@ -426,17 +395,6 @@ function HomeView({ goSearch, history }: { goSearch: () => void; history: PlayRe
     </div>
   );
 }
-
-function TrackCard({ track, onPlay, active, playing }: { track: Track; onPlay: () => void; active?: boolean; playing?: boolean }) {
-  return (
-    <div className={`track-card ${active ? 'active' : ''}`} onClick={onPlay}>
-      <div className="card-cover"><TrackCover track={track} size={180} />{active && <Equalizer playing={!!playing} />}</div>
-      <div className="card-title">{track.title} <ExplicitMark track={track} /></div>
-      <div className="card-artist">{track.artist}</div>
-    </div>
-  );
-}
-
 export function TrackRow({ track, num, onPlay, active, playing, right, onRemove }: {
   track: Track; num?: number; onPlay: () => void; active?: boolean; playing?: boolean;
   right?: React.ReactNode; onRemove?: () => void;
@@ -890,6 +848,9 @@ function SettingsView(props: ShellProps) {
         )}
       </section>
 
+      <BgCustomCard />
+      <BgMusicCard />
+
       <section className="card">
         <h3><Icon name="picture_in_picture_alt" />Dynamic Island</h3>
         <label className="switch big"><input type="checkbox" checked={props.islandOn} onChange={e => props.setIslandOn(e.target.checked)} />Показывать плавающий остров поверх приложения</label>
@@ -997,23 +958,55 @@ function AuthModal({ close, refresh, showToast, onChosen }: { close: () => void;
   );
 }
 
-/* ---------------- Стартовый экран: выбор режима ---------------- */
+/* ---------------- Стартовый экран: выбор режима (spring M3) ---------------- */
 function EntryGate({ hasAccounts, onGuest, onRegister }: {
   hasAccounts: boolean; onGuest: () => void; onRegister: () => void;
 }) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [bgm, setBgm] = useState(() => bgEnabledPref());
+  const toggleBgm = () => { const v = !bgm; setBgm(v); void setBgEnabled(v); };
+
+  // Реактивность: карточка слегка наклоняется за курсором, свечение следует за мышью
+  const onMove = (e: React.MouseEvent) => {
+    const elx = cardRef.current; if (!elx) return;
+    const r = elx.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+    elx.style.setProperty('--ry', `${((px - 0.5) * 5).toFixed(2)}deg`);
+    elx.style.setProperty('--rx', `${((0.5 - py) * 5).toFixed(2)}deg`);
+    elx.querySelectorAll('.mode-card').forEach(c => {
+      const cr = (c as HTMLElement).getBoundingClientRect();
+      (c as HTMLElement).style.setProperty('--mx', `${Math.round(e.clientX - cr.left)}px`);
+      (c as HTMLElement).style.setProperty('--my', `${Math.round(e.clientY - cr.top)}px`);
+    });
+  };
+  const onLeave = () => {
+    const elx = cardRef.current; if (!elx) return;
+    elx.style.setProperty('--rx', '0deg');
+    elx.style.setProperty('--ry', '0deg');
+  };
+
   return (
     <div className="entry-gate">
-      <div className="entry-card">
-        <img src="/icons/icon.png" width="104" height="104" alt="Hopify" />
+      <div className="gate-blobs" aria-hidden="true"><span className="b1" /><span className="b2" /><span className="b3" /></div>
+      <button className={`gate-music ${bgm ? '' : 'off'}`} onClick={toggleBgm} title="Фоновая музыка под интерфейс">
+        <Icon name={bgm ? 'music_note' : 'music_off'} filled={bgm} size={19} />Фоновая музыка
+      </button>
+      <div className="entry-card gate-card" ref={cardRef} onMouseMove={onMove} onMouseLeave={onLeave}>
+        <div className="gate-logo">
+          <img src="/icons/icon.png" width="112" height="112" alt="Hopify" />
+          <span className={`gate-eq ${bgm ? 'on' : ''}`} aria-hidden="true"><i /><i /><i /><i /><i /></span>
+        </div>
         <h1>Hopify</h1>
-        <p>Музыкальный плеер в стиле Material 3.<br />Как начнём?</p>
+        <p className="gate-sub">Музыкальный плеер в стиле Material 3.<br />Как начнём?</p>
         <div className="mode-grid">
           <button className="mode-card" onClick={onGuest}>
+            <span className="mode-arrow"><Icon name="arrow_outward" size={22} /></span>
             <span className="mode-icon"><Icon name="person_outline" size={28} /></span>
             <b>Режим гостя</b>
             <small>Слушать сразу, без профиля. История и статистика хранятся отдельно, на этом устройстве.</small>
           </button>
           <button className="mode-card" onClick={onRegister}>
+            <span className="mode-arrow"><Icon name="arrow_outward" size={22} /></span>
             <span className="mode-icon"><Icon name="account_circle" filled size={28} /></span>
             <b>{hasAccounts ? 'Войти / зарегистрироваться' : 'Зарегистрироваться'}</b>
             <small>Создать локальный профиль или войти в существующий. Первый профиль получает бейдж «Владелец» 👑, историю и теги.</small>
@@ -1022,5 +1015,119 @@ function EntryGate({ hasAccounts, onGuest, onRegister }: {
         <div className="entry-note">Выбор запомнится на этом устройстве. Из профиля можно выйти в любой момент — и вернуться к этому экрану.</div>
       </div>
     </div>
+  );
+}
+
+/* ---------------- Общие мелочи настроек ---------------- */
+function Slider({ label, icon, value, display, min, max, step = 1, onChange }: {
+  label: string; icon: string; value: number; display: string; min: number; max: number; step?: number;
+  onChange: (v: number) => void;
+}) {
+  const pct = ((value - min) / (max - min)) * 100;
+  return (
+    <label className="bg-slider">
+      <span className="bg-slider-lab"><Icon name={icon} size={19} />{label}<b>{display}</b></span>
+      <input type="range" min={min} max={max} step={step} value={value}
+        style={{ '--p': `${pct}%` } as any} onChange={e => onChange(Number(e.target.value))} />
+    </label>
+  );
+}
+
+function toastNow(m: string) {
+  const f = (window as any).__hopifyToast as ((x: string) => void) | undefined;
+  f?.(m);
+}
+
+/* ---------------- Настройки: фон приложения ---------------- */
+function BgCustomCard() {
+  const [st, setSt] = useState<BgCustomState>(() => loadBgCustom());
+  const [hasImg, setHasImg] = useState(() => !!getBgImage());
+  const fileRef = useRef<HTMLInputElement>(null);
+  const upd = (patch: Partial<BgCustomState>) => {
+    const n = { ...st, ...patch };
+    setSt(n); saveBgCustom(n);
+  };
+  const pickPreset = (id: BgPresetId) => {
+    clearBgImage(); setHasImg(false);
+    upd({ preset: id });
+  };
+  const onFile = async (f: File | undefined) => {
+    if (!f) return;
+    const ok = await setBgImageFromFile(f);
+    setHasImg(ok);
+    toastNow(ok ? 'Фон установлен' : 'Не удалось сохранить картинку: файл слишком большой для локального хранилища');
+  };
+  const reset = () => {
+    const d = resetBgCustom();
+    setSt(d); setHasImg(false);
+    toastNow('Фон сброшен к стандартному');
+  };
+  const customActive = hasImg || st.preset !== 'none';
+  return (
+    <section className="card">
+      <h3><Icon name="wallpaper" />Фон приложения</h3>
+      <div className="bg-swatches">
+        {BG_PRESETS.map(p => (
+          <button key={p.id} className={`bg-swatch ${st.preset === p.id && !hasImg ? 'sel' : ''}`}
+            onClick={() => pickPreset(p.id)} title={p.label}>
+            <span className="bg-swatch-img" style={{ background: p.css }} />
+            <small>{p.label}</small>
+          </button>
+        ))}
+        <button className={`bg-swatch ${hasImg ? 'sel' : ''}`} onClick={() => fileRef.current?.click()} title="Своя картинка с устройства">
+          <span className="bg-swatch-img">{hasImg
+            ? <img src={getBgImage() || ''} alt="" />
+            : <Icon name="add_photo_alternate" size={26} />}</span>
+          <small>{hasImg ? 'Своя картинка' : 'Свой файл…'}</small>
+        </button>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" hidden
+        onChange={e => { void onFile(e.target.files?.[0]); e.target.value = ''; }} />
+      <Slider label="Размытие фона" icon="blur_on" value={st.blur} display={`${Math.round(st.blur)}px`}
+        min={0} max={40} onChange={v => upd({ blur: v })} />
+      <Slider label="Затемнение (scrim)" icon="contrast" value={st.scrim} display={`${Math.round(st.scrim * 100)}%`}
+        min={0} max={0.85} step={0.01} onChange={v => upd({ scrim: v })} />
+      <Slider label="Плотность карточек" icon="layers" value={st.cardAlpha} display={`${Math.round(st.cardAlpha * 100)}%`}
+        min={0.3} max={1} step={0.01} onChange={v => upd({ cardAlpha: v })} />
+      {!customActive && <p className="muted small-note">Затемнение действует, когда выбран фон отличный от стандартного (пресет или своя картинка).</p>}
+      <button className="text-btn" onClick={reset}><Icon name="restart_alt" size={18} />Сбросить фон</button>
+      <p className="muted">Своя картинка хранится локально на этом устройстве. Размытие смягчает края, затемнение держит текст читаемым, плотность делает стеклянные карточки плотнее или прозрачнее.</p>
+    </section>
+  );
+}
+
+/* ---------------- Настройки: фоновая музыка ---------------- */
+function BgMusicCard() {
+  const [on, setOn] = useState(() => bgEnabledPref());
+  const [track, setTrack] = useState<BgTrackId>(() => bgTrackPref());
+  const [vol, setVol] = useState(() => bgVolumePref());
+  const [duck, setDuck] = useState<BgDuckMode>(() => bgDuckPref());
+  return (
+    <section className="card">
+      <h3><Icon name="music_note" />Фоновая музыка</h3>
+      <label className="switch big"><input type="checkbox" checked={on}
+        onChange={e => { setOn(e.target.checked); void setBgEnabled(e.target.checked); }} />Включена — тихий луп под интерфейс</label>
+      <div className="field-label">Трек фона</div>
+      <div className="chips">
+        {BG_TRACKS.map(t => (
+          <button key={t.id} className={`chip ${track === t.id ? 'sel' : ''}`}
+            onClick={() => { setTrack(t.id); setBgTrack(t.id); }}>
+            {t.artist} — {t.label}
+          </button>
+        ))}
+      </div>
+      <Slider label="Громкость фона" icon="volume_up" value={vol} display={`${Math.round(vol * 100)}%`}
+        min={0} max={0.6} step={0.01} onChange={v => { setVol(v); setBgVolume(v); }} />
+      <div className="field-label">Когда играет основной трек</div>
+      <div className="chips">
+        <button className={`chip ${duck === 'duck' ? 'sel' : ''}`}
+          onClick={() => { setDuck('duck'); setBgDuckMode('duck'); }}>Приглушать</button>
+        <button className={`chip ${duck === 'pause' ? 'sel' : ''}`}
+          onClick={() => { setDuck('pause'); setBgDuckMode('pause'); }}>Ставить на паузу</button>
+        <button className={`chip ${duck === 'off' ? 'sel' : ''}`}
+          onClick={() => { setDuck('off'); setBgDuckMode('off'); }}>Не трогать</button>
+      </div>
+      <p className="muted">Плавный fade-in при старте и fade-out при выключении. «Приглушать» уводит фон на 85% вниз, «Пауза» полностью останавливает его и возвращает после основного трека.</p>
+    </section>
   );
 }

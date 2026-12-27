@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { PlayRecord, Track } from '../lib/types';
-import { getTrending, resolveStream, searchTracks } from '../lib/musicApi';
-import { hasTaste, rankPopular, recommendationQueries, rankSimilar } from '../lib/recommendations';
+import { resolveStream } from '../lib/musicApi';
 import { broadcastState, onIslandCommand, type IslandCommand } from '../lib/islandBus';
 
 export interface PlayerCtx {
@@ -64,8 +63,6 @@ export function PlayerProvider({ children, onPlayRecord, history }: Props) {
   const backStack = useRef<Track[]>([]);
   const playStartedAt = useRef(0);
   const countedRef = useRef(false);
-  const historyRef = useRef(history);
-  historyRef.current = history;
   const stateRef = useRef({ queue, index, repeatOne, shuffle, current: null as Track | null });
   const current = index >= 0 ? queue[index] : null;
   stateRef.current = { queue, index, repeatOne, shuffle, current };
@@ -165,22 +162,8 @@ export function PlayerProvider({ children, onPlayRecord, history }: Props) {
       do { nextIndex = Math.floor(Math.random() * st.queue.length); } while (nextIndex === st.index);
     }
     if (nextIndex >= st.queue.length) {
-      // Очередь кончилась: у слушателя с историей — умные рекомендации по вкусу,
-      // у новичка — продолжение популярного чарта (не случайный поиск).
-      const queries = recommendationQueries(historyRef.current, cur || undefined);
-      const found: Track[] = [...await getTrending(24).catch(() => [] as Track[])];
-      for (const q of queries) {
-        try { found.push(...await searchTracks(q, 15)); } catch { /* noop */ }
-      }
-      const similar = hasTaste(historyRef.current)
-        ? rankSimilar(found, historyRef.current, 12)
-        : rankPopular(found, historyRef.current, 12);
-      const fresh = similar.filter(t => t.id !== cur?.id);
-      if (fresh.length) {
-        setQueue(fresh); setIndex(0);
-        void loadAndPlay(fresh[0]);
-        return;
-      }
+      // Очередь кончилась — останавливаемся (автоподбор похожих треков удалён).
+      audio.currentTime = 0;
       setPlaying(false);
       return;
     }
