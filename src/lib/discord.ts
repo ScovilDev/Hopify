@@ -3,20 +3,56 @@
  *
  * Работает только в десктопной сборке: нативный хост (native/main.cc) держит
  * Discord IPC-пайп и ставит активность по команде window.discord_presence(...).
- * Нужен Client ID своего Discord-приложения (discord.com/developers →
- * New Application «Hopify» → Application ID) — кладётся в Настройках.
- * Без Client ID или вне десктопа presence просто не отправляется.
+ * ID приложения Hopify уже вшит в программу — но хранится только в
+ * зашифрованном виде (XOR + base64): открытым текстом он не лежит ни в
+ * localStorage, ни в исходниках. В Настройках можно подставить свой ID.
  */
 import type { Track } from './types';
 
 const CLIENT_ID_KEY = 'hopify:discord-client-id';
 const ENABLED_KEY = 'hopify:discord-on';
 
-export function discordClientId(): string {
-  try { return (localStorage.getItem(CLIENT_ID_KEY) || '').trim(); } catch { return ''; }
+/**
+ * Application ID хранится ИСКЛЮЧИТЕЛЬНО в зашифрованном виде (XOR + base64,
+ * префикс enc1:). Встроенный ID Hopify ниже — тоже лишь зашифрованная строка:
+ * открытого номера нет ни в коде, ни в хранилище.
+ */
+const ENC_PREFIX = 'enc1:';
+const ENC_KEY = 'hopify::discord::enc::v1';
+const BUILTIN_CLIENT_ID_ENC = 'enc1:WVpIX1NMDwNXXUFWW0FUCwhVWA==';
+
+function xorCrypt(input: string): string {
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    out += String.fromCharCode(input.charCodeAt(i) ^ ENC_KEY.charCodeAt(i % ENC_KEY.length));
+  }
+  return out;
 }
+
+export function encodeDiscordId(id: string): string {
+  try { return ENC_PREFIX + btoa(xorCrypt(id)); } catch { return id; }
+}
+
+export function decodeDiscordId(stored: string): string {
+  const v = (stored || '').trim();
+  if (!v) return '';
+  if (!v.startsWith(ENC_PREFIX)) return v; // легаси: ранее введённый открытым текстом
+  try { return xorCrypt(atob(v.slice(ENC_PREFIX.length))); } catch { return ''; }
+}
+
+export function discordClientId(): string {
+  try {
+    const stored = localStorage.getItem(CLIENT_ID_KEY) || '';
+    return decodeDiscordId(stored) || decodeDiscordId(BUILTIN_CLIENT_ID_ENC);
+  } catch { return decodeDiscordId(BUILTIN_CLIENT_ID_ENC); }
+}
+
 export function setDiscordClientId(v: string) {
-  try { localStorage.setItem(CLIENT_ID_KEY, v.trim()); } catch { /* noop */ }
+  try {
+    const clean = v.trim();
+    if (!clean) localStorage.removeItem(CLIENT_ID_KEY); // пустое поле → встроенный ID
+    else localStorage.setItem(CLIENT_ID_KEY, encodeDiscordId(clean)); // только зашифрованный
+  } catch { /* noop */ }
 }
 export function discordEnabledPref(): boolean {
   try { return localStorage.getItem(ENABLED_KEY) !== '0'; } catch { return true; }

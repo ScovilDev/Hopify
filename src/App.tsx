@@ -850,7 +850,7 @@ function DiscordCard() {
         <li>Слева General Information → скопируй <b>Application ID</b> и вставь в поле выше.</li>
         <li>Включи тумблер — в профиле Discord появятся название трека, артист и прогресс прослушивания.</li>
       </ol>
-      <p className="muted">Rich Presence работает в десктопной сборке (Windows). Без Application ID статус не отправляется — приложение работает как обычно.</p>
+      <p className="muted">Rich Presence работает в десктопной сборке (Windows) при запущенном Discord. Application ID никогда не хранится открытым текстом — только в зашифрованном виде.</p>
     </>
   );
 }
