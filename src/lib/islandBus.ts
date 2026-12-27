@@ -19,7 +19,7 @@ export interface IslandState {
 
 export type IslandCommand =
   | { type: 'toggle' } | { type: 'next' } | { type: 'prev' }
-  | { type: 'repeat' } | { type: 'seek'; value: number } | { type: 'open-main' };
+  | { type: 'repeat' } | { type: 'shuffle' } | { type: 'seek'; value: number } | { type: 'open-main' };
 
 const STATE_KEY = 'hopify:island-state';
 const CMD_KEY = 'hopify:island-command';

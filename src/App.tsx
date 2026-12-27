@@ -238,6 +238,7 @@ function Shell(props: ShellProps) {
       case 'next': player.next(); break;
       case 'prev': player.prev(); break;
       case 'repeat': player.toggleRepeat(); break;
+      case 'shuffle': player.toggleShuffle(); break;
       case 'seek': player.seek(c.value); break;
       case 'open-main': window.focus(); break;
     }
